@@ -929,8 +929,8 @@ select {
 
 .deck-controls-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
-    gap: 10px 14px;
+    grid-template-columns: repeat(auto-fit, minmax(138px, 1fr));
+    gap: 10px 12px;
     align-items: center;
     padding-top: 8px;
     border-top: 1px solid var(--border-subtle);
@@ -945,18 +945,22 @@ select {
     display: flex;
     flex-direction: column;
     gap: 4px;
+    min-width: 0;
 }
 
 .control-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 6px;
     font-size: 11.5px;
+    min-width: 0;
 }
 
 .control-label {
     color: var(--text-secondary);
     font-weight: 500;
+    white-space: nowrap;
 }
 
 .control-value {
@@ -964,6 +968,7 @@ select {
     font-size: 11.5px;
     font-weight: 600;
     color: var(--text-primary);
+    white-space: nowrap;
 }
 
 .control-range {
@@ -994,10 +999,111 @@ select {
     border-color: var(--accent-phosphor);
 }
 
+.audio-control-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 26px;
+    min-width: 0;
+}
+
+.audio-mute-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border-radius: var(--radius-sm);
+    border: 1px solid rgba(51, 255, 102, 0.32);
+    background: var(--bg-input);
+    color: var(--accent-phosphor);
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.audio-mute-btn:hover:not(:disabled) {
+    background: var(--bg-panel-elevated);
+    border-color: var(--accent-phosphor);
+}
+
+.audio-mute-btn.is-muted {
+    border-color: rgba(248, 113, 113, 0.4);
+    color: var(--accent-danger);
+    background: rgba(248, 113, 113, 0.08);
+}
+
+.audio-mute-btn.is-muted:hover:not(:disabled) {
+    border-color: var(--accent-danger);
+    background: rgba(248, 113, 113, 0.16);
+}
+
+.audio-mute-btn:disabled {
+    opacity: 0.4;
+    border-color: var(--border-subtle);
+    color: var(--text-muted);
+    background: var(--bg-input);
+    cursor: not-allowed;
+}
+
+.audio-icon {
+    width: 14px;
+    height: 14px;
+    display: block;
+}
+
+.audio-volume-slider {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+}
+
+.audio-volume-slider.is-muted {
+    opacity: 0.5;
+}
+
+.audio-status-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-input);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.audio-unmute-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 176, 0, 0.65);
+    background: var(--accent-amber-dim);
+    color: var(--accent-amber);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.audio-unmute-pill:hover {
+    background: rgba(255, 176, 0, 0.24);
+    border-color: var(--accent-amber);
+    color: #ffd166;
+}
+
 .toggle-group {
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 10px;
     flex-wrap: wrap;
     padding-top: 4px;
 }

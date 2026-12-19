@@ -86,6 +86,8 @@ public class VideoSourceResolverTests
         Assert.Equal(demoUri, info.SourceInput);
         Assert.False(string.IsNullOrWhiteSpace(info.Title));
         Assert.False(string.IsNullOrWhiteSpace(info.StreamUrl));
+        Assert.False(info.HasAudio);
+        Assert.Null(info.AudioStreamUrl);
         Assert.True(info.SourceWidth > 0);
         Assert.True(info.SourceHeight > 0);
     }
@@ -101,6 +103,8 @@ public class VideoSourceResolverTests
         Assert.Equal("DirectUrl", info.ResolverUsed);
         Assert.Equal(directUrl, info.StreamUrl);
         Assert.Equal(directUrl, info.SourceInput);
+        Assert.True(info.HasAudio);
+        Assert.Equal(info.StreamUrl, info.AudioStreamUrl);
         Assert.False(string.IsNullOrWhiteSpace(info.Title));
         Assert.True(info.SourceWidth > 0);
         Assert.True(info.SourceHeight > 0);

@@ -78,8 +78,16 @@ public interface IFfmpegFrameStream
         CancellationToken cancellationToken = default);
 }
 
+public interface IAudioStreamRegistry
+{
+    void Register(string token, VideoInfo video);
+    void Unregister(string token);
+    bool TryGet(string token, out VideoInfo? video);
+}
+
 public interface IAsciiPlaybackSession : IAsyncDisposable
 {
+    string AudioToken { get; }
     AsciiRenderOptions Options { get; }
     StreamTelemetry Telemetry { get; }
     AsciiFrame? LatestFrame { get; }

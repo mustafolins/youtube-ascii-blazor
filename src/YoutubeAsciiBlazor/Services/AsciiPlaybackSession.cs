@@ -24,6 +24,7 @@ public sealed class AsciiPlaybackSession : IAsciiPlaybackSession
     private readonly IFfmpegFrameStream _ffmpegStream;
     private readonly IAsciiConverter _converter;
     private readonly ILogger<AsciiPlaybackSession>? _logger;
+    private readonly IAudioStreamRegistry? _audioRegistry;
 
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private readonly object _ctsLock = new();
@@ -53,14 +54,17 @@ public sealed class AsciiPlaybackSession : IAsciiPlaybackSession
         IVideoSourceResolver resolver,
         IFfmpegFrameStream ffmpegStream,
         IAsciiConverter converter,
-        ILogger<AsciiPlaybackSession>? logger = null)
+        ILogger<AsciiPlaybackSession>? logger = null,
+        IAudioStreamRegistry? audioRegistry = null)
     {
         _resolver = resolver;
         _ffmpegStream = ffmpegStream;
         _converter = converter;
         _logger = logger;
+        _audioRegistry = audioRegistry;
     }
 
+    public string AudioToken { get; } = Guid.NewGuid().ToString("N");
     public AsciiRenderOptions Options => _options;
     public StreamTelemetry Telemetry => _telemetry;
     public AsciiFrame? LatestFrame => _latestFrame;
@@ -92,6 +96,7 @@ public sealed class AsciiPlaybackSession : IAsciiPlaybackSession
             _savedElapsed = initialOffset;
             _currentVideo = null;
             _latestFrame = null;
+            _audioRegistry?.Unregister(AudioToken);
             ClearLastRawFrame();
             Interlocked.Exchange(ref _framesRendered, 0);
             Interlocked.Exchange(ref _framesDropped, 0);
@@ -146,6 +151,15 @@ public sealed class AsciiPlaybackSession : IAsciiPlaybackSession
             }
 
             _currentVideo = video;
+            if (video.HasAudio)
+            {
+                _audioRegistry?.Register(AudioToken, video);
+            }
+            else
+            {
+                _audioRegistry?.Unregister(AudioToken);
+            }
+
             await StartStreamLoopLockedAsync(video, initialOffset).ConfigureAwait(false);
         }
         finally
@@ -236,6 +250,7 @@ public sealed class AsciiPlaybackSession : IAsciiPlaybackSession
         {
             await StopStreamLoopLockedAsync().ConfigureAwait(false);
 
+            _audioRegistry?.Unregister(AudioToken);
             _currentVideo = null;
             _savedElapsed = TimeSpan.Zero;
             _latestFrame = null;
@@ -383,6 +398,7 @@ public sealed class AsciiPlaybackSession : IAsciiPlaybackSession
         }
 
         _disposed = true;
+        _audioRegistry?.Unregister(AudioToken);
         CancelActiveOperation();
 
         await _lifecycleLock.WaitAsync().ConfigureAwait(false);

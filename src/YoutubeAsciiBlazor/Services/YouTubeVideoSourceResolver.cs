@@ -206,7 +206,8 @@ public sealed partial class YouTubeVideoSourceResolver : IVideoSourceResolver
                 SourceHeight: 720,
                 StreamUrl: trimmed,
                 IsSyntheticDemo: false,
-                ResolverUsed: "DirectUrl");
+                ResolverUsed: "DirectUrl",
+                AudioStreamUrl: trimmed);
         }
 
         throw new ArgumentException(
@@ -263,6 +264,24 @@ public sealed partial class YouTubeVideoSourceResolver : IVideoSourceResolver
             int width = selected.VideoResolution.Width > 0 ? selected.VideoResolution.Width : 640;
             int height = selected.VideoResolution.Height > 0 ? selected.VideoResolution.Height : 360;
 
+            List<AudioOnlyStreamInfo> audioOnlyStreams = manifest.GetAudioOnlyStreams().ToList();
+            IStreamInfo? selectedAudio = audioOnlyStreams
+                .Where(s => s.Container == Container.Mp4)
+                .OrderByDescending(s => s.Bitrate.BitsPerSecond)
+                .FirstOrDefault()
+                ?? audioOnlyStreams
+                    .OrderByDescending(s => s.Bitrate.BitsPerSecond)
+                    .FirstOrDefault()
+                ?? (IStreamInfo?)manifest.GetMuxedStreams()
+                    .OrderByDescending(s => s.Bitrate.BitsPerSecond)
+                    .FirstOrDefault()
+                ?? (selected is MuxedStreamInfo muxed ? muxed : null);
+
+            string? audioStreamUrl = selectedAudio?.Url;
+            string? audioContentType = selectedAudio is not null
+                ? GetAudioContentType(selectedAudio.Container.Name)
+                : null;
+
             return new VideoInfo(
                 SourceInput: originalInput,
                 Title: video.Title,
@@ -272,7 +291,9 @@ public sealed partial class YouTubeVideoSourceResolver : IVideoSourceResolver
                 SourceHeight: height,
                 StreamUrl: selected.Url,
                 IsSyntheticDemo: false,
-                ResolverUsed: "YoutubeExplode");
+                ResolverUsed: "YoutubeExplode",
+                AudioStreamUrl: audioStreamUrl,
+                AudioContentType: audioContentType);
         }
         catch (OperationCanceledException)
         {
@@ -314,7 +335,7 @@ public sealed partial class YouTubeVideoSourceResolver : IVideoSourceResolver
         psi.ArgumentList.Add("--no-playlist");
         psi.ArgumentList.Add("--no-warnings");
         psi.ArgumentList.Add("-f");
-        psi.ArgumentList.Add("bestvideo[height<=480][height>=144]/best[height<=480]/worst");
+        psi.ArgumentList.Add("bestvideo[height<=480][height>=144]+bestaudio[ext=m4a]/bestvideo[height<=480][height>=144]+bestaudio/best[height<=480]/worst");
         psi.ArgumentList.Add("-J");
         psi.ArgumentList.Add($"https://www.youtube.com/watch?v={videoId}");
 
@@ -345,17 +366,78 @@ public sealed partial class YouTubeVideoSourceResolver : IVideoSourceResolver
             JsonElement root = doc.RootElement;
 
             string? streamUrl = root.TryGetProperty("url", out JsonElement urlProp) ? urlProp.GetString() : null;
-            if (string.IsNullOrWhiteSpace(streamUrl) &&
-                root.TryGetProperty("requested_formats", out JsonElement reqFormats) &&
+            string? audioStreamUrl = null;
+            string? audioContentType = null;
+            JsonElement? videoFormatElement = null;
+            JsonElement? audioFormatElement = null;
+
+            if (root.TryGetProperty("requested_formats", out JsonElement reqFormats) &&
                 reqFormats.ValueKind == JsonValueKind.Array)
             {
                 foreach (JsonElement fmt in reqFormats.EnumerateArray())
                 {
-                    if (fmt.TryGetProperty("url", out JsonElement fUrl) && !string.IsNullOrWhiteSpace(fUrl.GetString()))
+                    string? fUrl = fmt.TryGetProperty("url", out JsonElement fUrlProp) ? fUrlProp.GetString() : null;
+                    if (string.IsNullOrWhiteSpace(fUrl))
                     {
-                        streamUrl = fUrl.GetString();
-                        break;
+                        continue;
                     }
+
+                    bool isVideoNone = IsCodecNone(fmt, "vcodec");
+                    bool hasAudioCodec = HasAudioCodec(fmt);
+
+                    if (!isVideoNone && videoFormatElement is null)
+                    {
+                        videoFormatElement = fmt;
+                        if (string.IsNullOrWhiteSpace(streamUrl))
+                        {
+                            streamUrl = fUrl;
+                        }
+                    }
+
+                    if (isVideoNone && hasAudioCodec && audioStreamUrl is null)
+                    {
+                        audioFormatElement = fmt;
+                        audioStreamUrl = fUrl;
+                    }
+                    else if (hasAudioCodec && audioFormatElement is null)
+                    {
+                        audioFormatElement = fmt;
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(streamUrl))
+                {
+                    foreach (JsonElement fmt in reqFormats.EnumerateArray())
+                    {
+                        string? fUrl = fmt.TryGetProperty("url", out JsonElement fUrlProp) ? fUrlProp.GetString() : null;
+                        if (!string.IsNullOrWhiteSpace(fUrl))
+                        {
+                            streamUrl = fUrl;
+                            videoFormatElement ??= fmt;
+                            break;
+                        }
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(audioStreamUrl) && audioFormatElement is { } fallbackAudioFmt)
+                {
+                    audioStreamUrl = fallbackAudioFmt.TryGetProperty("url", out JsonElement afUrlProp)
+                        ? afUrlProp.GetString()
+                        : null;
+                }
+
+                if (audioFormatElement is { } selectedAudioFmt &&
+                    selectedAudioFmt.TryGetProperty("ext", out JsonElement audioExtProp))
+                {
+                    audioContentType = GetAudioContentType(audioExtProp.GetString());
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(streamUrl) && HasAudioCodec(root))
+            {
+                audioStreamUrl = streamUrl;
+                if (root.TryGetProperty("ext", out JsonElement rootExtProp))
+                {
+                    audioContentType = GetAudioContentType(rootExtProp.GetString());
                 }
             }
 
@@ -380,21 +462,16 @@ public sealed partial class YouTubeVideoSourceResolver : IVideoSourceResolver
                 duration = TimeSpan.FromSeconds(secs);
             }
 
-            int width = root.TryGetProperty("width", out JsonElement wProp) && wProp.ValueKind == JsonValueKind.Number && wProp.TryGetInt32(out int w) && w > 0 ? w : 640;
-            int height = root.TryGetProperty("height", out JsonElement hProp) && hProp.ValueKind == JsonValueKind.Number && hProp.TryGetInt32(out int h) && h > 0 ? h : 360;
+            int width = TryReadPositiveInt(root, "width")
+                ?? (videoFormatElement is { } vfW ? TryReadPositiveInt(vfW, "width") : null)
+                ?? 640;
+            int height = TryReadPositiveInt(root, "height")
+                ?? (videoFormatElement is { } vfH ? TryReadPositiveInt(vfH, "height") : null)
+                ?? 360;
 
-            Dictionary<string, string>? headers = null;
-            if (root.TryGetProperty("http_headers", out JsonElement headersProp) && headersProp.ValueKind == JsonValueKind.Object)
-            {
-                headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                foreach (JsonProperty hp in headersProp.EnumerateObject())
-                {
-                    if (hp.Value.ValueKind == JsonValueKind.String && hp.Value.GetString() is { } val)
-                    {
-                        headers[hp.Name] = val;
-                    }
-                }
-            }
+            Dictionary<string, string>? headers = TryReadHttpHeaders(root)
+                ?? (videoFormatElement is { } vfHdr ? TryReadHttpHeaders(vfHdr) : null)
+                ?? (audioFormatElement is { } afHdr ? TryReadHttpHeaders(afHdr) : null);
 
             return new VideoInfo(
                 SourceInput: originalInput,
@@ -406,7 +483,9 @@ public sealed partial class YouTubeVideoSourceResolver : IVideoSourceResolver
                 StreamUrl: streamUrl,
                 IsSyntheticDemo: false,
                 ResolverUsed: "yt-dlp",
-                HttpHeaders: headers);
+                HttpHeaders: headers,
+                AudioStreamUrl: audioStreamUrl,
+                AudioContentType: audioContentType);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -471,5 +550,78 @@ public sealed partial class YouTubeVideoSourceResolver : IVideoSourceResolver
         }
 
         return null;
+    }
+
+    private static bool IsCodecNone(JsonElement element, string propertyName)
+    {
+        return element.TryGetProperty(propertyName, out JsonElement prop) &&
+               prop.ValueKind == JsonValueKind.String &&
+               string.Equals(prop.GetString(), "none", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool HasAudioCodec(JsonElement element)
+    {
+        if (!element.TryGetProperty("acodec", out JsonElement acodecProp) ||
+            acodecProp.ValueKind != JsonValueKind.String)
+        {
+            return false;
+        }
+
+        string? acodec = acodecProp.GetString();
+        return !string.IsNullOrWhiteSpace(acodec) &&
+               !acodec.Equals("none", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static int? TryReadPositiveInt(JsonElement element, string propertyName)
+    {
+        if (element.TryGetProperty(propertyName, out JsonElement prop) &&
+            prop.ValueKind == JsonValueKind.Number &&
+            prop.TryGetInt32(out int value) &&
+            value > 0)
+        {
+            return value;
+        }
+
+        return null;
+    }
+
+    private static Dictionary<string, string>? TryReadHttpHeaders(JsonElement element)
+    {
+        if (!element.TryGetProperty("http_headers", out JsonElement headersProp) ||
+            headersProp.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (JsonProperty hp in headersProp.EnumerateObject())
+        {
+            if (hp.Value.ValueKind == JsonValueKind.String && hp.Value.GetString() is { } val)
+            {
+                headers[hp.Name] = val;
+            }
+        }
+
+        return headers.Count > 0 ? headers : null;
+    }
+
+    private static string? GetAudioContentType(string? containerOrExt)
+    {
+        if (string.IsNullOrWhiteSpace(containerOrExt))
+        {
+            return null;
+        }
+
+        return containerOrExt.Trim().ToLowerInvariant() switch
+        {
+            "mp4" or "m4a" => "audio/mp4",
+            "webm" or "opus" => "audio/webm",
+            "mp3" => "audio/mpeg",
+            "ogg" or "oga" => "audio/ogg",
+            "3gpp" or "3gp" => "audio/3gpp",
+            "aac" => "audio/aac",
+            "wav" => "audio/wav",
+            var other => $"audio/{other}"
+        };
     }
 }

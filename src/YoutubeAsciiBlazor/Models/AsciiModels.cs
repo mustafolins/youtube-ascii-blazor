@@ -71,8 +71,13 @@ public sealed record VideoInfo(
     string StreamUrl,
     bool IsSyntheticDemo,
     string ResolverUsed,
-    IReadOnlyDictionary<string, string>? HttpHeaders = null
-);
+    IReadOnlyDictionary<string, string>? HttpHeaders = null,
+    string? AudioStreamUrl = null,
+    string? AudioContentType = null
+)
+{
+    public bool HasAudio => !string.IsNullOrWhiteSpace(AudioStreamUrl);
+}
 
 public sealed record AsciiFrame(
     long FrameNumber,

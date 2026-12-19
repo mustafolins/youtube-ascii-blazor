@@ -187,6 +187,72 @@
                    @oninput="HandleBacklightInputAsync" />
         </div>
 
+        <div class="control-field audio-control-field" role="group" aria-label="Audio Controls">
+            <div class="control-header">
+                <label class="control-label" for="ctrl-volume">Audio</label>
+                @if (AudioAutoplayBlocked)
+                {
+                    <button type="button"
+                            class="audio-unmute-pill"
+                            title="Browser blocked audio autoplay — click to unmute"
+                            @onclick="() => OnUnmutePrompt.InvokeAsync()">
+                        Click to Unmute
+                    </button>
+                }
+                else if (IsAudioUnavailable)
+                {
+                    <span class="audio-status-badge" title="Current source has no audio track">No Audio</span>
+                }
+                else
+                {
+                    <span class="control-value">@(IsEffectivelyMuted ? "Muted" : $"{Volume}%")</span>
+                }
+            </div>
+            <div class="audio-control-row">
+                <button type="button"
+                        class="audio-mute-btn @(IsEffectivelyMuted ? "is-muted" : "")"
+                        disabled="@IsAudioUnavailable"
+                        aria-label="@(IsEffectivelyMuted ? "Unmute audio" : "Mute audio")"
+                        aria-pressed="@IsEffectivelyMuted"
+                        title="@(IsEffectivelyMuted ? "Unmute audio (M)" : "Mute audio (M)")"
+                        @onclick="() => OnToggleMute.InvokeAsync()">
+                    @if (IsEffectivelyMuted)
+                    {
+                        <svg class="audio-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                            <line x1="23" y1="9" x2="17" y2="15"></line>
+                            <line x1="17" y1="9" x2="23" y2="15"></line>
+                        </svg>
+                    }
+                    else if (Volume < 50)
+                    {
+                        <svg class="audio-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                        </svg>
+                    }
+                    else
+                    {
+                        <svg class="audio-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                        </svg>
+                    }
+                </button>
+                <input id="ctrl-volume"
+                       type="range"
+                       class="control-range audio-volume-slider @(IsEffectivelyMuted ? "is-muted" : "")"
+                       min="0"
+                       max="100"
+                       step="1"
+                       disabled="@IsAudioUnavailable"
+                       aria-label="Audio volume"
+                       value="@Volume"
+                       @oninput="HandleVolumeInputAsync" />
+            </div>
+        </div>
+
         <div class="control-field">
             <span class="control-label">Display Effects</span>
             <div class="toggle-group">
@@ -207,121 +273,3 @@
         </div>
     </div>
 </section>
-
-@code {
-    [Parameter] public AsciiRenderOptions Options { get; set; } = new();
-    [Parameter] public StreamTelemetry Telemetry { get; set; } = StreamTelemetry.Initial();
-    [Parameter] public bool HasFrame { get; set; }
-    [Parameter] public bool HasSourceUrl { get; set; }
-    [Parameter] public bool IsFullscreen { get; set; }
-    [Parameter] public bool CopiedRecently { get; set; }
-
-    [Parameter] public EventCallback OnTogglePlayPause { get; set; }
-    [Parameter] public EventCallback OnStop { get; set; }
-    [Parameter] public EventCallback OnCopyFrame { get; set; }
-    [Parameter] public EventCallback OnDownloadFrame { get; set; }
-    [Parameter] public EventCallback OnToggleFullscreen { get; set; }
-    [Parameter] public EventCallback<AsciiRenderOptions> OnOptionsChanged { get; set; }
-
-    private bool CanTogglePlayPause =>
-        Telemetry.Status is PlaybackStatus.Streaming or PlaybackStatus.Paused or PlaybackStatus.Ended
-        || (Telemetry.Status == PlaybackStatus.Idle && HasSourceUrl);
-
-    private Task SetThemeAsync(ColorTheme theme)
-    {
-        if (Options.Theme == theme)
-        {
-            return Task.CompletedTask;
-        }
-
-        return OnOptionsChanged.InvokeAsync(Options with { Theme = theme });
-    }
-
-    private Task HandleTargetFpsInputAsync(ChangeEventArgs e)
-    {
-        if (int.TryParse(e.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var fps))
-        {
-            return OnOptionsChanged.InvokeAsync((Options with { TargetFps = fps }).Normalized());
-        }
-
-        return Task.CompletedTask;
-    }
-
-    private Task HandleColumnsInputAsync(ChangeEventArgs e)
-    {
-        if (int.TryParse(e.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var cols))
-        {
-            return OnOptionsChanged.InvokeAsync((Options with { Columns = cols }).Normalized());
-        }
-
-        return Task.CompletedTask;
-    }
-
-    private Task HandleContrastInputAsync(ChangeEventArgs e)
-    {
-        if (double.TryParse(e.Value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var contrast))
-        {
-            return OnOptionsChanged.InvokeAsync((Options with { Contrast = contrast }).Normalized());
-        }
-
-        return Task.CompletedTask;
-    }
-
-    private Task HandleCharacterSetChangeAsync(ChangeEventArgs e)
-    {
-        if (Enum.TryParse<CharacterSetPreset>(e.Value?.ToString(), out var preset))
-        {
-            return OnOptionsChanged.InvokeAsync(Options with { CharacterSet = preset });
-        }
-
-        return Task.CompletedTask;
-    }
-
-    private Task HandleBackgroundModeChangeAsync(ChangeEventArgs e)
-    {
-        if (Enum.TryParse<BackgroundMode>(e.Value?.ToString(), out var mode))
-        {
-            return OnOptionsChanged.InvokeAsync(Options with { BackgroundMode = mode });
-        }
-
-        return Task.CompletedTask;
-    }
-
-    private Task HandleBacklightInputAsync(ChangeEventArgs e)
-    {
-        if (int.TryParse(e.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var strength))
-        {
-            return OnOptionsChanged.InvokeAsync((Options with { BacklightStrength = strength }).Normalized());
-        }
-
-        return Task.CompletedTask;
-    }
-
-    private static string FormatBackgroundMode(BackgroundMode mode) => mode switch
-    {
-        BackgroundMode.Backlight => "Backlight",
-        BackgroundMode.CellTint => "Cell Tint",
-        BackgroundMode.Ambient => "Ambient",
-        BackgroundMode.Terminal => "Terminal",
-        _ => "Backlight"
-    };
-
-    private string GetBacklightLabel() => Options.BackgroundMode switch
-    {
-        BackgroundMode.CellTint => "Cell Tint",
-        BackgroundMode.Ambient => "Ambient Glow",
-        _ => "Backlight"
-    };
-
-    private Task HandleInvertChangeAsync(ChangeEventArgs e)
-    {
-        var invert = e.Value is bool b && b;
-        return OnOptionsChanged.InvokeAsync(Options with { Invert = invert });
-    }
-
-    private Task HandleScanlinesChangeAsync(ChangeEventArgs e)
-    {
-        var scanlines = e.Value is bool b && b;
-        return OnOptionsChanged.InvokeAsync(Options with { EnableScanlines = scanlines });
-    }
-}
