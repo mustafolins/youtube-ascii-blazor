@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Logging;
 using YoutubeAsciiBlazor.Models;
 
@@ -6,6 +7,19 @@ namespace YoutubeAsciiBlazor.Services;
 
 public sealed class AsciiPlaybackSession : IAsciiPlaybackSession
 {
+    private static readonly Meter TelemetryMeter = new("YoutubeAsciiBlazor");
+    private static readonly Counter<long> FramesRenderedCounter = TelemetryMeter.CreateCounter<long>(
+        "ascii.frames.rendered",
+        unit: "{frame}",
+        description: "Total ASCII frames rendered and dispatched to clients.");
+    private static readonly Counter<long> FramesDroppedCounter = TelemetryMeter.CreateCounter<long>(
+        "ascii.frames.dropped",
+        unit: "{frame}",
+        description: "Total ASCII frames dropped due to client backpressure.");
+    private static readonly Histogram<double> FrameConversionHistogram = TelemetryMeter.CreateHistogram<double>(
+        "ascii.frame.conversion_ms",
+        unit: "ms",
+        description: "Time spent converting an RGB24 frame into ASCII.");
     private readonly IVideoSourceResolver _resolver;
     private readonly IFfmpegFrameStream _ffmpegStream;
     private readonly IAsciiConverter _converter;
@@ -454,6 +468,7 @@ public sealed class AsciiPlaybackSession : IAsciiPlaybackSession
 
                     conversionWindow.Enqueue(asciiFrame.ConversionMs);
                     conversionSum += asciiFrame.ConversionMs;
+                    FrameConversionHistogram.Record(asciiFrame.ConversionMs);
                     if (conversionWindow.Count > 30)
                     {
                         conversionSum -= conversionWindow.Dequeue();
@@ -468,18 +483,21 @@ public sealed class AsciiPlaybackSession : IAsciiPlaybackSession
                         if (Interlocked.CompareExchange(ref _frameDispatchBusy, 1, 0) == 0)
                         {
                             Interlocked.Increment(ref _framesRendered);
+                            FramesRenderedCounter.Add(1);
                             dispatched = true;
                             _ = DispatchFrameAsync(frameHandler, asciiFrame);
                         }
                         else
                         {
                             Interlocked.Increment(ref _framesDropped);
+                            FramesDroppedCounter.Add(1);
                             dispatched = false;
                         }
                     }
                     else
                     {
                         Interlocked.Increment(ref _framesRendered);
+                        FramesRenderedCounter.Add(1);
                         dispatched = true;
                     }
 

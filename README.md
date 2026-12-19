@@ -1,6 +1,6 @@
-# YouTube ASCII Studio (Blazor Server)
+# YouTube ASCII Studio (.NET Aspire + Blazor Server)
 
-A real-time Blazor Server studio that streams YouTube videos, direct video URLs, and built-in procedural `ffmpeg` demos directly into crisp, live **20–30 FPS ASCII art** in the browser — complete with True Color RGB canvas rendering, retro CRT themes, live telemetry, and interactive controls.
+A real-time **.NET Aspire** + **Blazor Server** studio that streams YouTube videos, direct video URLs, and built-in procedural `ffmpeg` demos directly into crisp, live **20–30 FPS ASCII art** in the browser — complete with True Color RGB canvas rendering, retro CRT themes, Aspire Dashboard OpenTelemetry metrics, health checks, and interactive controls.
 
 ## Features
 
@@ -18,6 +18,7 @@ A real-time Blazor Server studio that streams YouTube videos, direct video URLs,
 ## Prerequisites
 
 - **[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)**
+- **[Aspire CLI](https://aspire.dev/)** (`dotnet tool install -g Aspire.Cli` or `curl -sSL https://aspire.dev/install.sh | bash`)
 - **[ffmpeg](https://ffmpeg.org/)** installed and available on `PATH`
 - **Optional: [yt-dlp](https://github.com/yt-dlp/yt-dlp)** on `PATH` as an automatic fallback if YouTube changes stream signatures
 
@@ -25,18 +26,34 @@ Verify tools are available:
 
 ```bash
 dotnet --version
+aspire --version
 ffmpeg -version
 ```
 
-## Quick Start
+## Quick Start (Aspire)
 
-Run the Blazor Server app:
+Launch the full Aspire AppHost + Dashboard + Blazor Server app:
+
+```bash
+aspire run
+```
+
+Or manage it in the background with the Aspire CLI:
+
+```bash
+aspire start
+aspire wait webfrontend
+aspire describe
+aspire stop
+```
+
+Open the Aspire Dashboard URL printed in the terminal to view live logs, `/health` status (including `ffmpeg` availability), and real-time OpenTelemetry ASCII metrics (`ascii.frames.rendered`, `ascii.frames.dropped`, `ascii.frame.conversion_ms`), and click the `webfrontend` endpoint to open the ASCII Studio.
+
+You can also run the Blazor Server project standalone:
 
 ```bash
 dotnet run --project src/YoutubeAsciiBlazor
 ```
-
-Then open **http://localhost:5180** in your browser, click any built-in Demo preset (or paste a YouTube URL), and enjoy live 20 FPS ASCII playback.
 
 Run the automated unit & real `ffmpeg` integration test suite:
 
@@ -77,8 +94,11 @@ window.asciiRenderer         (<pre> direct textContent for Mono | <canvas> DPR g
 
 ### Project Layout
 
+- `aspire.config.json` — Aspire CLI AppHost configuration pointing to `src/YoutubeAsciiBlazor.AppHost`
+- `src/YoutubeAsciiBlazor.AppHost/` — .NET Aspire AppHost (`Aspire.AppHost.Sdk`) orchestrating `webfrontend` with external HTTP endpoints and `/health` checks
+- `src/YoutubeAsciiBlazor.ServiceDefaults/` — shared Aspire defaults (OpenTelemetry tracing/metrics/logging, health checks, service discovery, HTTP resilience)
 - `src/YoutubeAsciiBlazor/Models/AsciiModels.cs` — immutable records & enums (`AsciiRenderOptions`, `VideoInfo`, `AsciiFrame`, `StreamTelemetry`, `DemoPreset`)
-- `src/YoutubeAsciiBlazor/Services/` — `AsciiConverter`, `YouTubeVideoSourceResolver`, `FfmpegFrameStream`, `AsciiPlaybackSession`
+- `src/YoutubeAsciiBlazor/Services/` — `AsciiConverter`, `YouTubeVideoSourceResolver`, `FfmpegFrameStream`, `AsciiPlaybackSession` (with `YoutubeAsciiBlazor` OTel metrics)
 - `src/YoutubeAsciiBlazor/Components/Studio/` — `UrlSourceBar`, `AsciiViewport`, `StreamHud`, `ControlDeck`
 - `src/YoutubeAsciiBlazor/wwwroot/js/asciiRenderer.js` — high-FPS `<pre>` & `<canvas>` renderer + keyboard shortcuts
 - `tests/YoutubeAsciiBlazor.Tests/` — xUnit unit tests and live `ffmpeg` integration tests
