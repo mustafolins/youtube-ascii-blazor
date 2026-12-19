@@ -4,15 +4,34 @@ using YoutubeAsciiBlazor.Services;
 
 namespace YoutubeAsciiBlazor.Components.Studio;
 
+/// <summary>
+/// Top toolbar component providing URL/ID input, FFmpeg readiness status, built-in demo presets,
+/// featured YouTube samples, and one-click random YouTube streaming.
+/// </summary>
 public partial class UrlSourceBar
 {
+    /// <summary>Gets or sets the current source URL or video ID entered by the user.</summary>
     [Parameter] public string SourceUrl { get; set; } = string.Empty;
+
+    /// <summary>Two-way binding callback raised whenever <see cref="SourceUrl"/> changes.</summary>
     [Parameter] public EventCallback<string> SourceUrlChanged { get; set; }
+
+    /// <summary>Gets or sets the list of built-in procedural FFmpeg demo presets.</summary>
     [Parameter] public IReadOnlyList<DemoPreset> DemoPresets { get; set; } = [];
+
+    /// <summary>Gets or sets a value indicating whether FFmpeg is available on the host.</summary>
     [Parameter] public bool IsFfmpegAvailable { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the FFmpeg availability check is still running.</summary>
     [Parameter] public bool IsCheckingFfmpeg { get; set; }
+
+    /// <summary>Gets or sets the current playback lifecycle status.</summary>
     [Parameter] public PlaybackStatus Status { get; set; } = PlaybackStatus.Idle;
+
+    /// <summary>Gets or sets the currently active source input string for preset highlighting.</summary>
     [Parameter] public string? ActiveSourceInput { get; set; }
+
+    /// <summary>Callback invoked when the user submits a URL or selects a demo/YouTube sample.</summary>
     [Parameter] public EventCallback<string> OnStartStream { get; set; }
 
     private async Task HandleInput(ChangeEventArgs e)

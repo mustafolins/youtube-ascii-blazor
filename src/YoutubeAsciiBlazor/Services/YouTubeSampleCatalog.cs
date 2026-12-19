@@ -2,10 +2,19 @@ using System.Text.RegularExpressions;
 
 namespace YoutubeAsciiBlazor.Services;
 
+/// <summary>
+/// Represents a curated sample YouTube video entry.
+/// </summary>
+/// <param name="Label">Short display title shown in the UI.</param>
+/// <param name="Url">Canonical YouTube watch URL.</param>
 public sealed record YouTubeSample(string Label, string Url);
 
+/// <summary>
+/// Curated catalog of verified public YouTube videos optimized for live ASCII art playback.
+/// </summary>
 public static partial class YouTubeSampleCatalog
 {
+    /// <summary>Gets the featured sample buttons displayed directly in the source bar.</summary>
     public static IReadOnlyList<YouTubeSample> FeaturedSamples { get; } =
     [
         new("Big Buck Bunny", "https://www.youtube.com/watch?v=aqz-KE-bpKQ"),
@@ -13,6 +22,7 @@ public static partial class YouTubeSampleCatalog
         new("Rick Astley", "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
     ];
 
+    /// <summary>Gets the full pool of verified public YouTube videos used by the Random button.</summary>
     public static IReadOnlyList<YouTubeSample> RandomPool { get; } =
     [
         new("Big Buck Bunny", "https://www.youtube.com/watch?v=aqz-KE-bpKQ"),
@@ -34,6 +44,12 @@ public static partial class YouTubeSampleCatalog
     [GeneratedRegex("^[A-Za-z0-9_-]{11}$", RegexOptions.CultureInvariant)]
     private static partial Regex VideoIdRegex();
 
+    /// <summary>
+    /// Picks a random YouTube sample from <see cref="RandomPool"/>, avoiding the currently playing video when possible.
+    /// </summary>
+    /// <param name="excludeUrlOrId">Optional URL or 11-character video ID to exclude from selection.</param>
+    /// <param name="random">Optional <see cref="Random"/> instance for deterministic testing; defaults to <see cref="Random.Shared"/>.</param>
+    /// <returns>A randomly selected <see cref="YouTubeSample"/>.</returns>
     public static YouTubeSample PickRandom(string? excludeUrlOrId = null, Random? random = null)
     {
         Random rng = random ?? Random.Shared;
@@ -58,6 +74,11 @@ public static partial class YouTubeSampleCatalog
         return pool[rng.Next(pool.Count)];
     }
 
+    /// <summary>
+    /// Attempts to extract an 11-character YouTube video ID from standard watch, short, embed, live, or raw ID inputs.
+    /// </summary>
+    /// <param name="input">Raw video ID or YouTube URL.</param>
+    /// <returns>The extracted 11-character video ID, or <see langword="null"/> if not recognized.</returns>
     public static string? TryExtractVideoId(string? input)
     {
         if (string.IsNullOrWhiteSpace(input))

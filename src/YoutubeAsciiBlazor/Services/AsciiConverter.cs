@@ -4,6 +4,10 @@ using YoutubeAsciiBlazor.Models;
 
 namespace YoutubeAsciiBlazor.Services;
 
+/// <summary>
+/// High-throughput, low-allocation RGB24-to-ASCII converter using Rec.709 luminance,
+/// chroma-aware shadow lifting, and a precomputed perceptual gamma lookup table.
+/// </summary>
 public sealed class AsciiConverter : IAsciiConverter
 {
     private const string StandardRamp = " .:-=+*#%@";
@@ -30,6 +34,7 @@ public sealed class AsciiConverter : IAsciiConverter
         return lut;
     }
 
+    /// <inheritdoc />
     public string GetCharacterRamp(CharacterSetPreset preset) => preset switch
     {
         CharacterSetPreset.Standard => StandardRamp,
@@ -40,6 +45,7 @@ public sealed class AsciiConverter : IAsciiConverter
         _ => StandardRamp
     };
 
+    /// <inheritdoc />
     public (int Columns, int Rows) CalculateGridSize(
         int targetColumns,
         int sourceWidth,
@@ -59,6 +65,7 @@ public sealed class AsciiConverter : IAsciiConverter
         return (cols, rows);
     }
 
+    /// <inheritdoc />
     public AsciiFrame ConvertRgb24(
         ReadOnlySpan<byte> rgb24,
         int columns,

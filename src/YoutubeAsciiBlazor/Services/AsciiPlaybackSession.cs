@@ -5,6 +5,10 @@ using YoutubeAsciiBlazor.Models;
 
 namespace YoutubeAsciiBlazor.Services;
 
+/// <summary>
+/// Scoped per-circuit playback session coordinating live video decoding, ASCII conversion,
+/// non-blocking frame dispatch, OpenTelemetry metrics, and session audio token registration.
+/// </summary>
 public sealed class AsciiPlaybackSession : IAsciiPlaybackSession
 {
     private static readonly Meter TelemetryMeter = new("YoutubeAsciiBlazor");
@@ -50,6 +54,14 @@ public sealed class AsciiPlaybackSession : IAsciiPlaybackSession
     private int _lastRawRows;
     private TimeSpan _lastRawTimestamp;
 
+    /// <summary>
+    /// Initializes a new <see cref="AsciiPlaybackSession"/> instance.
+    /// </summary>
+    /// <param name="resolver">Video source resolver for YouTube, direct URLs, and demos.</param>
+    /// <param name="ffmpegStream">FFmpeg raw RGB24 frame streaming service.</param>
+    /// <param name="converter">RGB24-to-ASCII frame converter.</param>
+    /// <param name="logger">Optional session logger.</param>
+    /// <param name="audioRegistry">Optional registry for exposing active video audio streams to the audio proxy endpoint.</param>
     public AsciiPlaybackSession(
         IVideoSourceResolver resolver,
         IFfmpegFrameStream ffmpegStream,
@@ -64,14 +76,25 @@ public sealed class AsciiPlaybackSession : IAsciiPlaybackSession
         _audioRegistry = audioRegistry;
     }
 
+    /// <inheritdoc />
     public string AudioToken { get; } = Guid.NewGuid().ToString("N");
+
+    /// <inheritdoc />
     public AsciiRenderOptions Options => _options;
+
+    /// <inheritdoc />
     public StreamTelemetry Telemetry => _telemetry;
+
+    /// <inheritdoc />
     public AsciiFrame? LatestFrame => _latestFrame;
 
+    /// <inheritdoc />
     public event Func<AsciiFrame, Task>? OnFrameAsync;
+
+    /// <inheritdoc />
     public event Func<StreamTelemetry, Task>? OnTelemetryChangedAsync;
 
+    /// <inheritdoc />
     public async Task StartAsync(
         string sourceInput,
         AsciiRenderOptions? options = null,
@@ -168,6 +191,7 @@ public sealed class AsciiPlaybackSession : IAsciiPlaybackSession
         }
     }
 
+    /// <inheritdoc />
     public async Task PauseAsync()
     {
         if (_disposed)
@@ -207,6 +231,7 @@ public sealed class AsciiPlaybackSession : IAsciiPlaybackSession
         }
     }
 
+    /// <inheritdoc />
     public async Task ResumeAsync()
     {
         if (_disposed)
@@ -236,6 +261,7 @@ public sealed class AsciiPlaybackSession : IAsciiPlaybackSession
         }
     }
 
+    /// <inheritdoc />
     public async Task StopAsync()
     {
         if (_disposed)
@@ -268,6 +294,7 @@ public sealed class AsciiPlaybackSession : IAsciiPlaybackSession
         }
     }
 
+    /// <inheritdoc />
     public async Task SeekAsync(TimeSpan position)
     {
         if (_disposed)
@@ -315,6 +342,7 @@ public sealed class AsciiPlaybackSession : IAsciiPlaybackSession
         }
     }
 
+    /// <inheritdoc />
     public async Task UpdateOptionsAsync(AsciiRenderOptions newOptions)
     {
         ArgumentNullException.ThrowIfNull(newOptions);
@@ -390,6 +418,7 @@ public sealed class AsciiPlaybackSession : IAsciiPlaybackSession
         }
     }
 
+    /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
         if (_disposed)

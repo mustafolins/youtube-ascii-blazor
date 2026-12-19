@@ -9,12 +9,22 @@ using OpenTelemetry.Trace;
 
 namespace Microsoft.Extensions.Hosting;
 
-// Adds common Aspire services: service discovery, resilience, health checks, and OpenTelemetry.
+/// <summary>
+/// Provides extension methods for configuring common .NET Aspire service defaults
+/// including OpenTelemetry, health checks, service discovery, and HTTP resilience.
+/// </summary>
 public static class Extensions
 {
     private const string HealthEndpointPath = "/health";
     private const string AlivenessEndpointPath = "/alive";
 
+    /// <summary>
+    /// Registers Aspire OpenTelemetry instrumentation, default health checks, service discovery,
+    /// and standard HTTP client resilience handlers.
+    /// </summary>
+    /// <typeparam name="TBuilder">The host application builder type.</typeparam>
+    /// <param name="builder">The application builder to configure.</param>
+    /// <returns>The configured <paramref name="builder"/> instance.</returns>
     public static TBuilder AddServiceDefaults<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
     {
         builder.ConfigureOpenTelemetry();
@@ -32,6 +42,13 @@ public static class Extensions
         return builder;
     }
 
+    /// <summary>
+    /// Configures OpenTelemetry structured logging, metrics (including the application's custom meter),
+    /// distributed tracing, and OTLP export when <c>OTEL_EXPORTER_OTLP_ENDPOINT</c> is set.
+    /// </summary>
+    /// <typeparam name="TBuilder">The host application builder type.</typeparam>
+    /// <param name="builder">The application builder to configure.</param>
+    /// <returns>The configured <paramref name="builder"/> instance.</returns>
     public static TBuilder ConfigureOpenTelemetry<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
     {
         builder.Logging.AddOpenTelemetry(logging =>
@@ -75,6 +92,12 @@ public static class Extensions
         return builder;
     }
 
+    /// <summary>
+    /// Adds a default <c>self</c> liveness health check tagged with <c>live</c>.
+    /// </summary>
+    /// <typeparam name="TBuilder">The host application builder type.</typeparam>
+    /// <param name="builder">The application builder to configure.</param>
+    /// <returns>The configured <paramref name="builder"/> instance.</returns>
     public static TBuilder AddDefaultHealthChecks<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
     {
         builder.Services.AddHealthChecks()
@@ -83,6 +106,11 @@ public static class Extensions
         return builder;
     }
 
+    /// <summary>
+    /// Maps the <c>/health</c> readiness and <c>/alive</c> liveness endpoints in development environments.
+    /// </summary>
+    /// <param name="app">The web application to configure.</param>
+    /// <returns>The configured <paramref name="app"/> instance.</returns>
     public static WebApplication MapDefaultEndpoints(this WebApplication app)
     {
         if (app.Environment.IsDevelopment())

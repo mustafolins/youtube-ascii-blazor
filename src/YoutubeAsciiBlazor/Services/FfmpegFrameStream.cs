@@ -8,15 +8,24 @@ using YoutubeAsciiBlazor.Models;
 
 namespace YoutubeAsciiBlazor.Services;
 
+/// <summary>
+/// Spawns <c>ffmpeg</c> subprocesses to decode video sources into real-time paced raw RGB24 frames
+/// using pooled buffers and guaranteed process-tree cleanup on cancellation.
+/// </summary>
 public sealed class FfmpegFrameStream : IFfmpegFrameStream
 {
     private readonly ILogger<FfmpegFrameStream>? _logger;
 
+    /// <summary>
+    /// Initializes a new <see cref="FfmpegFrameStream"/> instance.
+    /// </summary>
+    /// <param name="logger">Optional logger for FFmpeg diagnostics and stderr output.</param>
     public FfmpegFrameStream(ILogger<FfmpegFrameStream>? logger = null)
     {
         _logger = logger;
     }
 
+    /// <inheritdoc />
     public async Task<bool> IsFfmpegAvailableAsync(CancellationToken cancellationToken = default)
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -61,6 +70,7 @@ public sealed class FfmpegFrameStream : IFfmpegFrameStream
         }
     }
 
+    /// <inheritdoc />
     public async IAsyncEnumerable<RawVideoFrame> StreamFramesAsync(
         VideoInfo video,
         int columns,

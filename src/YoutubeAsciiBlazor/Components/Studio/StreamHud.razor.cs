@@ -4,12 +4,19 @@ using YoutubeAsciiBlazor.Models;
 
 namespace YoutubeAsciiBlazor.Components.Studio;
 
+/// <summary>
+/// Telemetry HUD strip displaying video metadata, actual vs target FPS, grid dimensions,
+/// conversion latency, frame counters, and an interactive seek bar for VOD streams.
+/// </summary>
 public partial class StreamHud
 {
     private bool _isDragging;
     private double _dragSeconds;
 
+    /// <summary>Gets or sets the current telemetry snapshot rendered in the HUD.</summary>
     [Parameter] public StreamTelemetry Telemetry { get; set; } = StreamTelemetry.Initial();
+
+    /// <summary>Callback invoked when the user commits a seek position on the timeline slider.</summary>
     [Parameter] public EventCallback<TimeSpan> OnSeek { get; set; }
 
     private void BeginDrag()

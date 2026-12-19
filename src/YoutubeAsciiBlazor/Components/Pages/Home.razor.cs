@@ -7,6 +7,10 @@ using YoutubeAsciiBlazor.Services;
 
 namespace YoutubeAsciiBlazor.Components.Pages;
 
+/// <summary>
+/// Main interactive studio page coordinating video playback, direct JS ASCII frame rendering,
+/// live HUD telemetry updates, synchronized audio playback, and keyboard shortcuts.
+/// </summary>
 public partial class Home : IAsyncDisposable
 {
     private sealed record AudioPlayResult(bool Started, bool AutoplayBlocked);
@@ -42,6 +46,7 @@ public partial class Home : IAsyncDisposable
 
     private volatile bool _disposed;
 
+    /// <inheritdoc />
     protected override async Task OnInitializedAsync()
     {
         _options = Session.Options;
@@ -65,6 +70,7 @@ public partial class Home : IAsyncDisposable
         }
     }
 
+    /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender || _disposed)
@@ -534,6 +540,10 @@ public partial class Home : IAsyncDisposable
         catch (JSDisconnectedException) { }
     }
 
+    /// <summary>
+    /// Handles keyboard shortcut actions dispatched from <c>window.asciiRenderer</c>.
+    /// </summary>
+    /// <param name="action">Shortcut action identifier (<c>togglePlay</c>, <c>fullscreen</c>, <c>copy</c>, or <c>toggleMute</c>).</param>
     [JSInvokable]
     public async Task HandleShortcutAsync(string action)
     {
@@ -719,6 +729,7 @@ public partial class Home : IAsyncDisposable
         catch (InvalidOperationException) { }
     }
 
+    /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
         _disposed = true;

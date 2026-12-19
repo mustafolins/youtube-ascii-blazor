@@ -8,6 +8,10 @@ using YoutubeExplode.Videos.Streams;
 
 namespace YoutubeAsciiBlazor.Services;
 
+/// <summary>
+/// Resolves YouTube URLs/IDs via <c>YoutubeExplode</c> (with optional <c>yt-dlp</c> CLI fallback),
+/// direct HTTP(S) video URLs, and built-in procedural FFmpeg <c>lavfi</c> demo presets.
+/// </summary>
 public sealed partial class YouTubeVideoSourceResolver : IVideoSourceResolver
 {
     private readonly ILogger<YouTubeVideoSourceResolver>? _logger;
@@ -62,17 +66,23 @@ public sealed partial class YouTubeVideoSourceResolver : IVideoSourceResolver
                 180)
         };
 
+    /// <summary>
+    /// Initializes a new <see cref="YouTubeVideoSourceResolver"/> instance.
+    /// </summary>
+    /// <param name="logger">Optional logger for resolution diagnostics and fallback warnings.</param>
     public YouTubeVideoSourceResolver(ILogger<YouTubeVideoSourceResolver>? logger = null)
     {
         _logger = logger;
         _youtubeClient = new YoutubeClient();
     }
 
+    /// <inheritdoc />
     public IReadOnlyList<DemoPreset> DemoPresets => BuiltInDemoPresets;
 
     [GeneratedRegex("^[A-Za-z0-9_-]{11}$", RegexOptions.CultureInvariant)]
     private static partial Regex VideoIdRegex();
 
+    /// <inheritdoc />
     public string? TryExtractYouTubeVideoId(string input)
     {
         if (string.IsNullOrWhiteSpace(input))
@@ -165,6 +175,7 @@ public sealed partial class YouTubeVideoSourceResolver : IVideoSourceResolver
         return null;
     }
 
+    /// <inheritdoc />
     public async Task<VideoInfo> ResolveAsync(string input, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(input))
