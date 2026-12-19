@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\YoutubeAsciiBlazor\YoutubeAsciiBlazor.csproj" />
+    <ProjectReference Include="..\..\src\YoutubeAsciiBlazor.MediaWorker\YoutubeAsciiBlazor.MediaWorker.csproj" />
   </ItemGroup>
 
 </Project>
