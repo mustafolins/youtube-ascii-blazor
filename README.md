@@ -109,17 +109,6 @@ window.asciiRenderer         (<pre> direct textContent for Mono | <canvas> DPR g
 - `src/YoutubeAsciiBlazor/wwwroot/js/asciiRenderer.js` — high-FPS `<pre>` & `<canvas>` renderer, `window.asciiAudio` controller, and keyboard shortcuts (`Space`, `M`, `F`, `C`)
 - `tests/YoutubeAsciiBlazor.Tests/` — xUnit unit tests (`AudioStreamRegistryTests`, `VideoSourceResolverTests`, `AsciiConverterTests`) and live `ffmpeg` integration tests
 
-## Pushing to a Fresh GitHub Repository
+## License
 
-From inside the `youtube-ascii-blazor` directory:
-
-```bash
-cd /home/mustafolins/Documents/GitHub/youtube-ascii-blazor
-git add .
-git commit -m "Initial commit: YouTube ASCII Studio in Blazor Server"
-git branch -M main
-git remote add origin https://github.com/<your-username>/youtube-ascii-blazor.git
-git push -u origin main
-```
-
-*(If you use the GitHub CLI, you can create and push in one step after committing: `gh repo create youtube-ascii-blazor --public --source=. --remote=origin --push`.)*
+This project is licensed under the [MIT License](LICENSE).
