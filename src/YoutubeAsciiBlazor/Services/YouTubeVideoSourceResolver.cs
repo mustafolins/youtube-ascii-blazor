@@ -1,0 +1,475 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
+using YoutubeAsciiBlazor.Models;
+using YoutubeExplode;
+using YoutubeExplode.Videos.Streams;
+
+namespace YoutubeAsciiBlazor.Services;
+
+public sealed partial class YouTubeVideoSourceResolver : IVideoSourceResolver
+{
+    private readonly ILogger<YouTubeVideoSourceResolver>? _logger;
+    private readonly YoutubeClient _youtubeClient;
+
+    private static readonly IReadOnlyList<DemoPreset> BuiltInDemoPresets =
+    [
+        new DemoPreset(
+            Id: "testsrc",
+            Name: "SMPTE Motion Test",
+            Description: "Animated SMPTE color bars with moving pattern and timecode",
+            Uri: "demo://testsrc"),
+        new DemoPreset(
+            Id: "mandelbrot",
+            Name: "Mandelbrot Zoom",
+            Description: "Real-time procedural fractal zoom rendered via FFmpeg lavfi",
+            Uri: "demo://mandelbrot"),
+        new DemoPreset(
+            Id: "life",
+            Name: "Game of Life",
+            Description: "Conway's cellular automaton evolving continuously",
+            Uri: "demo://life"),
+        new DemoPreset(
+            Id: "waves",
+            Name: "RGB Color Waves",
+            Description: "Animated spiral RGB color gradients for True Color mode",
+            Uri: "demo://waves")
+    ];
+
+    private static readonly Dictionary<string, (DemoPreset Preset, string LavfiFilter, int Width, int Height)> DemoCatalog =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["demo://testsrc"] = (
+                BuiltInDemoPresets[0],
+                "testsrc2=size=640x360:rate=30",
+                640,
+                360),
+            ["demo://mandelbrot"] = (
+                BuiltInDemoPresets[1],
+                "mandelbrot=size=320x180:rate=30",
+                320,
+                180),
+            ["demo://life"] = (
+                BuiltInDemoPresets[2],
+                "life=size=160x90:rate=30:mold=10:ratio=0.14:death_color=#081808:life_color=#33ff88",
+                640,
+                360),
+            ["demo://waves"] = (
+                BuiltInDemoPresets[3],
+                "gradients=size=320x180:rate=30:speed=0.18:type=spiral:nb_colors=4",
+                320,
+                180)
+        };
+
+    public YouTubeVideoSourceResolver(ILogger<YouTubeVideoSourceResolver>? logger = null)
+    {
+        _logger = logger;
+        _youtubeClient = new YoutubeClient();
+    }
+
+    public IReadOnlyList<DemoPreset> DemoPresets => BuiltInDemoPresets;
+
+    [GeneratedRegex("^[A-Za-z0-9_-]{11}$", RegexOptions.CultureInvariant)]
+    private static partial Regex VideoIdRegex();
+
+    public string? TryExtractYouTubeVideoId(string input)
+    {
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            return null;
+        }
+
+        string trimmed = input.Trim();
+
+        if (VideoIdRegex().IsMatch(trimmed))
+        {
+            return trimmed;
+        }
+
+        string candidate = trimmed;
+        if (!candidate.Contains("://", StringComparison.Ordinal))
+        {
+            if (candidate.StartsWith("youtube.com/", StringComparison.OrdinalIgnoreCase) ||
+                candidate.StartsWith("www.youtube.com/", StringComparison.OrdinalIgnoreCase) ||
+                candidate.StartsWith("m.youtube.com/", StringComparison.OrdinalIgnoreCase) ||
+                candidate.StartsWith("music.youtube.com/", StringComparison.OrdinalIgnoreCase) ||
+                candidate.StartsWith("youtu.be/", StringComparison.OrdinalIgnoreCase))
+            {
+                candidate = "https://" + candidate;
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        if (!Uri.TryCreate(candidate, UriKind.Absolute, out Uri? uri))
+        {
+            return null;
+        }
+
+        if (uri.Scheme is not ("http" or "https"))
+        {
+            return null;
+        }
+
+        string host = uri.Host.ToLowerInvariant();
+        string[] segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+
+        if (host is "youtu.be" or "www.youtu.be")
+        {
+            if (segments.Length >= 1 && VideoIdRegex().IsMatch(segments[0]))
+            {
+                return segments[0];
+            }
+
+            return null;
+        }
+
+        bool isYouTubeHost = host is
+            "youtube.com" or
+            "www.youtube.com" or
+            "m.youtube.com" or
+            "music.youtube.com" or
+            "youtube-nocookie.com" or
+            "www.youtube-nocookie.com";
+
+        if (!isYouTubeHost)
+        {
+            return null;
+        }
+
+        if (segments.Length == 0 || segments[0].Equals("watch", StringComparison.OrdinalIgnoreCase))
+        {
+            string? vParam = TryGetQueryParam(uri.Query, "v");
+            if (vParam is not null && VideoIdRegex().IsMatch(vParam))
+            {
+                return vParam;
+            }
+        }
+
+        if (segments.Length >= 2 &&
+            (segments[0].Equals("shorts", StringComparison.OrdinalIgnoreCase) ||
+             segments[0].Equals("embed", StringComparison.OrdinalIgnoreCase) ||
+             segments[0].Equals("live", StringComparison.OrdinalIgnoreCase) ||
+             segments[0].Equals("v", StringComparison.OrdinalIgnoreCase) ||
+             segments[0].Equals("e", StringComparison.OrdinalIgnoreCase)))
+        {
+            if (VideoIdRegex().IsMatch(segments[1]))
+            {
+                return segments[1];
+            }
+        }
+
+        return null;
+    }
+
+    public async Task<VideoInfo> ResolveAsync(string input, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            throw new ArgumentException("Please enter a YouTube URL, video ID, direct video URL, or select a demo preset.", nameof(input));
+        }
+
+        string trimmed = input.Trim();
+
+        if (trimmed.StartsWith("demo://", StringComparison.OrdinalIgnoreCase))
+        {
+            return ResolveDemoPreset(trimmed);
+        }
+
+        string? videoId = TryExtractYouTubeVideoId(trimmed);
+        if (videoId is not null)
+        {
+            return await ResolveYouTubeAsync(trimmed, videoId, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? directUri) &&
+            directUri.Scheme is "http" or "https")
+        {
+            string lastSegment = directUri.AbsolutePath
+                .Split('/', StringSplitOptions.RemoveEmptyEntries)
+                .LastOrDefault() ?? directUri.Host;
+            string title = Uri.UnescapeDataString(lastSegment);
+            if (string.IsNullOrWhiteSpace(title))
+            {
+                title = directUri.Host;
+            }
+
+            return new VideoInfo(
+                SourceInput: trimmed,
+                Title: title,
+                Author: directUri.Host,
+                Duration: null,
+                SourceWidth: 1280,
+                SourceHeight: 720,
+                StreamUrl: trimmed,
+                IsSyntheticDemo: false,
+                ResolverUsed: "DirectUrl");
+        }
+
+        throw new ArgumentException(
+            $"Unsupported video source '{trimmed}'. Enter a YouTube URL/ID, a direct http(s) video URL, or a built-in demo:// preset.",
+            nameof(input));
+    }
+
+    private static VideoInfo ResolveDemoPreset(string uri)
+    {
+        string normalized = uri.TrimEnd('/');
+        if (!DemoCatalog.TryGetValue(normalized, out var entry))
+        {
+            string available = string.Join(", ", BuiltInDemoPresets.Select(p => p.Uri));
+            throw new ArgumentException($"Unknown demo preset '{uri}'. Available presets: {available}.", nameof(uri));
+        }
+
+        return new VideoInfo(
+            SourceInput: entry.Preset.Uri,
+            Title: entry.Preset.Name,
+            Author: "FFmpeg Synthetic Demo",
+            Duration: null,
+            SourceWidth: entry.Width,
+            SourceHeight: entry.Height,
+            StreamUrl: entry.LavfiFilter,
+            IsSyntheticDemo: true,
+            ResolverUsed: "DemoLavfi");
+    }
+
+    private async Task<VideoInfo> ResolveYouTubeAsync(
+        string originalInput,
+        string videoId,
+        CancellationToken cancellationToken)
+    {
+        Exception? primaryError;
+        try
+        {
+            var video = await _youtubeClient.Videos.GetAsync(videoId, cancellationToken).ConfigureAwait(false);
+            var manifest = await _youtubeClient.Videos.Streams.GetManifestAsync(videoId, cancellationToken).ConfigureAwait(false);
+
+            List<IVideoStreamInfo> allVideoStreams = manifest.GetVideoStreams().ToList();
+            if (allVideoStreams.Count == 0)
+            {
+                throw new InvalidOperationException("No playable video streams were returned by YouTube.");
+            }
+
+            IVideoStreamInfo selected = allVideoStreams
+                .Where(s => s.VideoResolution.Height is >= 144 and <= 480)
+                .OrderBy(s => s.Bitrate.BitsPerSecond)
+                .FirstOrDefault()
+                ?? allVideoStreams
+                    .OrderBy(s => s.Bitrate.BitsPerSecond)
+                    .First();
+
+            int width = selected.VideoResolution.Width > 0 ? selected.VideoResolution.Width : 640;
+            int height = selected.VideoResolution.Height > 0 ? selected.VideoResolution.Height : 360;
+
+            return new VideoInfo(
+                SourceInput: originalInput,
+                Title: video.Title,
+                Author: video.Author.ChannelTitle,
+                Duration: video.Duration,
+                SourceWidth: width,
+                SourceHeight: height,
+                StreamUrl: selected.Url,
+                IsSyntheticDemo: false,
+                ResolverUsed: "YoutubeExplode");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            primaryError = ex;
+            _logger?.LogWarning(ex, "YoutubeExplode failed for video {VideoId}; attempting yt-dlp fallback.", videoId);
+        }
+
+        VideoInfo? fallback = await TryResolveWithYtDlpAsync(originalInput, videoId, cancellationToken).ConfigureAwait(false);
+        if (fallback is not null)
+        {
+            return fallback;
+        }
+
+        throw new InvalidOperationException(
+            $"Unable to resolve YouTube video '{videoId}': {primaryError.Message} (and yt-dlp fallback was unavailable or failed). Try another public YouTube video or launch a built-in Demo preset.",
+            primaryError);
+    }
+
+    private async Task<VideoInfo?> TryResolveWithYtDlpAsync(
+        string originalInput,
+        string videoId,
+        CancellationToken cancellationToken)
+    {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(20));
+
+        var psi = new ProcessStartInfo("yt-dlp")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        psi.ArgumentList.Add("--no-playlist");
+        psi.ArgumentList.Add("--no-warnings");
+        psi.ArgumentList.Add("-f");
+        psi.ArgumentList.Add("bestvideo[height<=480][height>=144]/best[height<=480]/worst");
+        psi.ArgumentList.Add("-J");
+        psi.ArgumentList.Add($"https://www.youtube.com/watch?v={videoId}");
+
+        Process? process = null;
+        try
+        {
+            process = Process.Start(psi);
+            if (process is null)
+            {
+                return null;
+            }
+
+            Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+            Task<string> stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
+
+            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+
+            string stdout = await stdoutTask.ConfigureAwait(false);
+            string stderr = await stderrTask.ConfigureAwait(false);
+
+            if (process.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
+            {
+                _logger?.LogWarning("yt-dlp fallback exited with code {ExitCode}: {Stderr}", process.ExitCode, stderr.Trim());
+                return null;
+            }
+
+            using JsonDocument doc = JsonDocument.Parse(stdout);
+            JsonElement root = doc.RootElement;
+
+            string? streamUrl = root.TryGetProperty("url", out JsonElement urlProp) ? urlProp.GetString() : null;
+            if (string.IsNullOrWhiteSpace(streamUrl) &&
+                root.TryGetProperty("requested_formats", out JsonElement reqFormats) &&
+                reqFormats.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement fmt in reqFormats.EnumerateArray())
+                {
+                    if (fmt.TryGetProperty("url", out JsonElement fUrl) && !string.IsNullOrWhiteSpace(fUrl.GetString()))
+                    {
+                        streamUrl = fUrl.GetString();
+                        break;
+                    }
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(streamUrl))
+            {
+                return null;
+            }
+
+            string title = root.TryGetProperty("title", out JsonElement titleProp) && !string.IsNullOrWhiteSpace(titleProp.GetString())
+                ? titleProp.GetString()!
+                : $"YouTube ({videoId})";
+
+            string author = root.TryGetProperty("uploader", out JsonElement uploaderProp) && !string.IsNullOrWhiteSpace(uploaderProp.GetString())
+                ? uploaderProp.GetString()!
+                : root.TryGetProperty("channel", out JsonElement channelProp) && !string.IsNullOrWhiteSpace(channelProp.GetString())
+                    ? channelProp.GetString()!
+                    : "YouTube";
+
+            TimeSpan? duration = null;
+            if (root.TryGetProperty("duration", out JsonElement durProp) && durProp.ValueKind == JsonValueKind.Number && durProp.TryGetDouble(out double secs) && secs > 0)
+            {
+                duration = TimeSpan.FromSeconds(secs);
+            }
+
+            int width = root.TryGetProperty("width", out JsonElement wProp) && wProp.ValueKind == JsonValueKind.Number && wProp.TryGetInt32(out int w) && w > 0 ? w : 640;
+            int height = root.TryGetProperty("height", out JsonElement hProp) && hProp.ValueKind == JsonValueKind.Number && hProp.TryGetInt32(out int h) && h > 0 ? h : 360;
+
+            Dictionary<string, string>? headers = null;
+            if (root.TryGetProperty("http_headers", out JsonElement headersProp) && headersProp.ValueKind == JsonValueKind.Object)
+            {
+                headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (JsonProperty hp in headersProp.EnumerateObject())
+                {
+                    if (hp.Value.ValueKind == JsonValueKind.String && hp.Value.GetString() is { } val)
+                    {
+                        headers[hp.Name] = val;
+                    }
+                }
+            }
+
+            return new VideoInfo(
+                SourceInput: originalInput,
+                Title: title,
+                Author: author,
+                Duration: duration,
+                SourceWidth: width,
+                SourceHeight: height,
+                StreamUrl: streamUrl,
+                IsSyntheticDemo: false,
+                ResolverUsed: "yt-dlp",
+                HttpHeaders: headers);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogDebug(ex, "yt-dlp fallback unavailable or failed for video {VideoId}.", videoId);
+            return null;
+        }
+        finally
+        {
+            if (process is not null)
+            {
+                try
+                {
+                    if (!process.HasExited)
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+                }
+                catch
+                {
+                    // Ignore process kill race
+                }
+
+                process.Dispose();
+            }
+        }
+    }
+
+    private static string? TryGetQueryParam(string query, string key)
+    {
+        if (string.IsNullOrEmpty(query))
+        {
+            return null;
+        }
+
+        ReadOnlySpan<char> span = query.AsSpan();
+        if (span[0] == '?')
+        {
+            span = span[1..];
+        }
+
+        while (!span.IsEmpty)
+        {
+            int ampIdx = span.IndexOf('&');
+            ReadOnlySpan<char> pair = ampIdx >= 0 ? span[..ampIdx] : span;
+            span = ampIdx >= 0 ? span[(ampIdx + 1)..] : ReadOnlySpan<char>.Empty;
+
+            int eqIdx = pair.IndexOf('=');
+            if (eqIdx <= 0)
+            {
+                continue;
+            }
+
+            ReadOnlySpan<char> name = pair[..eqIdx];
+            if (name.Equals(key.AsSpan(), StringComparison.OrdinalIgnoreCase))
+            {
+                return Uri.UnescapeDataString(pair[(eqIdx + 1)..].ToString());
+            }
+        }
+
+        return null;
+    }
+}

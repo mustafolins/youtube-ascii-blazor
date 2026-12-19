@@ -1,0 +1,252 @@
+@using System.Globalization
+
+<section class="studio-panel control-deck" aria-label="Playback and Render Controls">
+    <div class="deck-transport-row">
+        <div class="transport-group">
+            <button type="button"
+                    class="btn @(Telemetry.Status == PlaybackStatus.Streaming ? "" : "btn-primary")"
+                    disabled="@(!CanTogglePlayPause)"
+                    title="Play or Pause (Space)"
+                    @onclick="() => OnTogglePlayPause.InvokeAsync()">
+                @if (Telemetry.Status == PlaybackStatus.Streaming)
+                {
+                    <span>&#10074;&#10074; Pause</span>
+                }
+                else if (Telemetry.Status == PlaybackStatus.Paused)
+                {
+                    <span>&#9654; Resume</span>
+                }
+                else
+                {
+                    <span>&#9654; Play</span>
+                }
+            </button>
+
+            <button type="button"
+                    class="btn btn-danger"
+                    disabled="@(Telemetry.Status == PlaybackStatus.Idle)"
+                    title="Stop stream"
+                    @onclick="() => OnStop.InvokeAsync()">
+                &#9632; Stop
+            </button>
+
+            <button type="button"
+                    class="btn @(CopiedRecently ? "btn-success" : "")"
+                    disabled="@(!HasFrame)"
+                    title="Copy current ASCII frame to clipboard (C)"
+                    @onclick="() => OnCopyFrame.InvokeAsync()">
+                @(CopiedRecently ? "✓ Copied!" : "Copy Frame")
+            </button>
+
+            <button type="button"
+                    class="btn"
+                    disabled="@(!HasFrame)"
+                    title="Download current ASCII frame as .txt"
+                    @onclick="() => OnDownloadFrame.InvokeAsync()">
+                Download .txt
+            </button>
+
+            <button type="button"
+                    class="btn"
+                    title="Toggle fullscreen viewport (F)"
+                    @onclick="() => OnToggleFullscreen.InvokeAsync()">
+                @(IsFullscreen ? "Exit Fullscreen" : "Fullscreen")
+            </button>
+        </div>
+
+        <div class="theme-selector" role="group" aria-label="Color Theme">
+            <button type="button"
+                    class="theme-chip @(Options.Theme == ColorTheme.PhosphorGreen ? "active" : "")"
+                    @onclick="() => SetThemeAsync(ColorTheme.PhosphorGreen)">
+                <span class="swatch swatch-phosphor" aria-hidden="true"></span>
+                <span>Phosphor Green</span>
+            </button>
+
+            <button type="button"
+                    class="theme-chip theme-amber-chip @(Options.Theme == ColorTheme.AmberCrt ? "active" : "")"
+                    @onclick="() => SetThemeAsync(ColorTheme.AmberCrt)">
+                <span class="swatch swatch-amber" aria-hidden="true"></span>
+                <span>Amber CRT</span>
+            </button>
+
+            <button type="button"
+                    class="theme-chip theme-white-chip @(Options.Theme == ColorTheme.ClassicWhite ? "active" : "")"
+                    @onclick="() => SetThemeAsync(ColorTheme.ClassicWhite)">
+                <span class="swatch swatch-white" aria-hidden="true"></span>
+                <span>Classic White</span>
+            </button>
+
+            <button type="button"
+                    class="theme-chip theme-rgb-chip @(Options.Theme == ColorTheme.TrueColorRgb ? "active" : "")"
+                    @onclick="() => SetThemeAsync(ColorTheme.TrueColorRgb)">
+                <span class="swatch swatch-rgb" aria-hidden="true"></span>
+                <span>True Color RGB</span>
+            </button>
+        </div>
+    </div>
+
+    <div class="deck-controls-grid">
+        <div class="control-field">
+            <div class="control-header">
+                <label class="control-label" for="ctrl-fps">Target FPS</label>
+                <span class="control-value">@Options.TargetFps FPS</span>
+            </div>
+            <input id="ctrl-fps"
+                   type="range"
+                   class="control-range"
+                   min="5"
+                   max="30"
+                   step="1"
+                   value="@Options.TargetFps"
+                   @oninput="HandleTargetFpsInputAsync" />
+        </div>
+
+        <div class="control-field">
+            <div class="control-header">
+                <label class="control-label" for="ctrl-cols">Width / Columns</label>
+                <span class="control-value">@Options.Columns cols</span>
+            </div>
+            <input id="ctrl-cols"
+                   type="range"
+                   class="control-range"
+                   min="40"
+                   max="200"
+                   step="2"
+                   value="@Options.Columns"
+                   @oninput="HandleColumnsInputAsync" />
+        </div>
+
+        <div class="control-field">
+            <div class="control-header">
+                <label class="control-label" for="ctrl-contrast">Contrast</label>
+                <span class="control-value">@Options.Contrast.ToString("0.00", CultureInfo.InvariantCulture)&times;</span>
+            </div>
+            <input id="ctrl-contrast"
+                   type="range"
+                   class="control-range"
+                   min="0.5"
+                   max="2.5"
+                   step="0.05"
+                   value="@Options.Contrast.ToString("0.00", CultureInfo.InvariantCulture)"
+                   @oninput="HandleContrastInputAsync" />
+        </div>
+
+        <div class="control-field">
+            <div class="control-header">
+                <label class="control-label" for="ctrl-charset">Character Set</label>
+                <span class="control-value">@Options.CharacterSet</span>
+            </div>
+            <select id="ctrl-charset"
+                    class="control-select"
+                    value="@Options.CharacterSet"
+                    @onchange="HandleCharacterSetChangeAsync">
+                <option value="@CharacterSetPreset.Standard">Standard ( .:-=+*#%@@)</option>
+                <option value="@CharacterSetPreset.Detailed">Detailed (70-char)</option>
+                <option value="@CharacterSetPreset.Blocks">Blocks ( ░▒▓█)</option>
+                <option value="@CharacterSetPreset.Matrix">Matrix ( .:01)</option>
+                <option value="@CharacterSetPreset.Minimal">Minimal ( .+*#)</option>
+            </select>
+        </div>
+
+        <div class="control-field">
+            <span class="control-label">Display Effects</span>
+            <div class="toggle-group">
+                <label class="toggle-label">
+                    <input type="checkbox"
+                           checked="@Options.Invert"
+                           @onchange="HandleInvertChangeAsync" />
+                    <span>Invert</span>
+                </label>
+
+                <label class="toggle-label">
+                    <input type="checkbox"
+                           checked="@Options.EnableScanlines"
+                           @onchange="HandleScanlinesChangeAsync" />
+                    <span>Scanlines</span>
+                </label>
+            </div>
+        </div>
+    </div>
+</section>
+
+@code {
+    [Parameter] public AsciiRenderOptions Options { get; set; } = new();
+    [Parameter] public StreamTelemetry Telemetry { get; set; } = StreamTelemetry.Initial();
+    [Parameter] public bool HasFrame { get; set; }
+    [Parameter] public bool HasSourceUrl { get; set; }
+    [Parameter] public bool IsFullscreen { get; set; }
+    [Parameter] public bool CopiedRecently { get; set; }
+
+    [Parameter] public EventCallback OnTogglePlayPause { get; set; }
+    [Parameter] public EventCallback OnStop { get; set; }
+    [Parameter] public EventCallback OnCopyFrame { get; set; }
+    [Parameter] public EventCallback OnDownloadFrame { get; set; }
+    [Parameter] public EventCallback OnToggleFullscreen { get; set; }
+    [Parameter] public EventCallback<AsciiRenderOptions> OnOptionsChanged { get; set; }
+
+    private bool CanTogglePlayPause =>
+        Telemetry.Status is PlaybackStatus.Streaming or PlaybackStatus.Paused or PlaybackStatus.Ended
+        || (Telemetry.Status == PlaybackStatus.Idle && HasSourceUrl);
+
+    private Task SetThemeAsync(ColorTheme theme)
+    {
+        if (Options.Theme == theme)
+        {
+            return Task.CompletedTask;
+        }
+
+        return OnOptionsChanged.InvokeAsync(Options with { Theme = theme });
+    }
+
+    private Task HandleTargetFpsInputAsync(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var fps))
+        {
+            return OnOptionsChanged.InvokeAsync((Options with { TargetFps = fps }).Normalized());
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private Task HandleColumnsInputAsync(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var cols))
+        {
+            return OnOptionsChanged.InvokeAsync((Options with { Columns = cols }).Normalized());
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private Task HandleContrastInputAsync(ChangeEventArgs e)
+    {
+        if (double.TryParse(e.Value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var contrast))
+        {
+            return OnOptionsChanged.InvokeAsync((Options with { Contrast = contrast }).Normalized());
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private Task HandleCharacterSetChangeAsync(ChangeEventArgs e)
+    {
+        if (Enum.TryParse<CharacterSetPreset>(e.Value?.ToString(), out var preset))
+        {
+            return OnOptionsChanged.InvokeAsync(Options with { CharacterSet = preset });
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private Task HandleInvertChangeAsync(ChangeEventArgs e)
+    {
+        var invert = e.Value is bool b && b;
+        return OnOptionsChanged.InvokeAsync(Options with { Invert = invert });
+    }
+
+    private Task HandleScanlinesChangeAsync(ChangeEventArgs e)
+    {
+        var scanlines = e.Value is bool b && b;
+        return OnOptionsChanged.InvokeAsync(Options with { EnableScanlines = scanlines });
+    }
+}

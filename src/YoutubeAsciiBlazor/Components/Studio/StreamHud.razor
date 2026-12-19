@@ -1,0 +1,141 @@
+@using System.Globalization
+
+<section class="studio-panel stream-hud" aria-label="Stream Telemetry HUD">
+    <div class="hud-top-row">
+        <div class="hud-video-meta">
+            @if (Telemetry.CurrentVideo is { } video)
+            {
+                <span class="hud-video-title" title="@video.Title">@video.Title</span>
+                @if (!string.IsNullOrWhiteSpace(video.Author))
+                {
+                    <span class="hud-video-author" title="@video.Author">by @video.Author</span>
+                }
+                <span class="hud-resolver-badge" title="Resolved via @video.ResolverUsed">@video.ResolverUsed</span>
+            }
+            else
+            {
+                <span class="hud-video-title" style="color: var(--text-muted);">No active stream</span>
+            }
+        </div>
+
+        <div class="hud-metrics">
+            <div class="hud-metric" title="Actual FPS vs Target FPS">
+                <span class="hud-metric-label">FPS</span>
+                <span class="hud-metric-value @GetFpsColorClass()">@Telemetry.ActualFps.ToString("0.0", CultureInfo.InvariantCulture)</span>
+                <span class="hud-metric-sub">/ @Telemetry.TargetFps</span>
+            </div>
+
+            <div class="hud-metric" title="ASCII character grid dimensions">
+                <span class="hud-metric-label">GRID</span>
+                <span class="hud-metric-value">
+                    @(Telemetry.Columns > 0 && Telemetry.Rows > 0
+                        ? $"{Telemetry.Columns}×{Telemetry.Rows}"
+                        : "—")
+                </span>
+            </div>
+
+            <div class="hud-metric" title="Average RGB-to-ASCII conversion latency">
+                <span class="hud-metric-label">CONV</span>
+                <span class="hud-metric-value">@Telemetry.AverageConversionMs.ToString("0.0", CultureInfo.InvariantCulture) ms</span>
+            </div>
+
+            <div class="hud-metric" title="Frames rendered and frames dropped">
+                <span class="hud-metric-label">FRAMES</span>
+                <span class="hud-metric-value">@Telemetry.FramesRendered.ToString("N0")</span>
+                <span class="hud-metric-sub">(@Telemetry.FramesDropped.ToString("N0") drop)</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="hud-timeline-row">
+        <span class="hud-time">@FormatTime(_isDragging ? TimeSpan.FromSeconds(_dragSeconds) : Telemetry.Elapsed)</span>
+
+        @if (Telemetry.CurrentVideo?.Duration is { TotalSeconds: > 0 } duration)
+        {
+            var currentSec = _isDragging
+                ? _dragSeconds
+                : Math.Clamp(Telemetry.Elapsed.TotalSeconds, 0, duration.TotalSeconds);
+
+            <input type="range"
+                   class="hud-seek-slider"
+                   min="0"
+                   max="@duration.TotalSeconds.ToString("0.##", CultureInfo.InvariantCulture)"
+                   step="1"
+                   value="@currentSec.ToString("0.##", CultureInfo.InvariantCulture)"
+                   aria-label="Seek video timeline"
+                   @onpointerdown="BeginDrag"
+                   @oninput="HandleSeekInput"
+                   @onchange="HandleSeekCommitAsync" />
+
+            <span class="hud-time right">@FormatTime(duration)</span>
+        }
+        else
+        {
+            <div class="hud-live-bar" aria-hidden="true">
+                @if (Telemetry.Status == PlaybackStatus.Streaming)
+                {
+                    <div class="hud-live-bar-fill"></div>
+                }
+            </div>
+            <span class="hud-live-tag">
+                @(Telemetry.CurrentVideo?.IsSyntheticDemo == true ? "DEMO LOOP" : "LIVE")
+            </span>
+        }
+    </div>
+</section>
+
+@code {
+    private bool _isDragging;
+    private double _dragSeconds;
+
+    [Parameter] public StreamTelemetry Telemetry { get; set; } = StreamTelemetry.Initial();
+    [Parameter] public EventCallback<TimeSpan> OnSeek { get; set; }
+
+    private void BeginDrag()
+    {
+        _isDragging = true;
+        _dragSeconds = Telemetry.Elapsed.TotalSeconds;
+    }
+
+    private void HandleSeekInput(ChangeEventArgs e)
+    {
+        _isDragging = true;
+        if (double.TryParse(e.Value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
+        {
+            _dragSeconds = Math.Max(0, seconds);
+        }
+    }
+
+    private async Task HandleSeekCommitAsync(ChangeEventArgs e)
+    {
+        _isDragging = false;
+        if (double.TryParse(e.Value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
+        {
+            var clamped = Math.Max(0, seconds);
+            await OnSeek.InvokeAsync(TimeSpan.FromSeconds(clamped));
+        }
+    }
+
+    private string GetFpsColorClass()
+    {
+        if (Telemetry.Status != PlaybackStatus.Streaming || Telemetry.TargetFps <= 0)
+        {
+            return string.Empty;
+        }
+
+        var ratio = Telemetry.ActualFps / Telemetry.TargetFps;
+        return ratio >= 0.8 ? "good" : "warn";
+    }
+
+    private static string FormatTime(TimeSpan time)
+    {
+        if (time < TimeSpan.Zero)
+        {
+            time = TimeSpan.Zero;
+        }
+
+        return time.TotalHours >= 1
+            ? time.ToString(@"h\:mm\:ss")
+            : time.ToString(@"mm\:ss");
+    }
+}

@@ -1,0 +1,17 @@
+<Router AppAssembly="typeof(Program).Assembly">
+    <Found Context="routeData">
+        <RouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)" />
+        <FocusOnNavigate RouteData="routeData" Selector="h1" />
+    </Found>
+    <NotFound>
+        <LayoutView Layout="typeof(Layout.MainLayout)">
+            <div class="studio-workspace">
+                <div class="studio-panel not-found-panel">
+                    <h1>404 // NO SIGNAL</h1>
+                    <p>The requested broadcast channel does not exist.</p>
+                    <a class="btn btn-primary" href="/">Return to Studio</a>
+                </div>
+            </div>
+        </LayoutView>
+    </NotFound>
+</Router>

@@ -1,0 +1,116 @@
+<section @ref="_viewportContainer" class="viewport-frame" aria-label="Live ASCII Monitor">
+    <div class="viewport-screen @GetThemeClass()">
+        <div class="viewport-badge @GetBadgeClass()" aria-live="polite">
+            <span class="badge-dot" aria-hidden="true"></span>
+            <span>@GetBadgeText()</span>
+        </div>
+
+        <pre @ref="_preElement"
+             class="ascii-pre @(Options.TrueColor ? "is-hidden" : "")"
+             aria-label="Monochrome ASCII video output"></pre>
+
+        <canvas @ref="_canvasElement"
+                class="ascii-canvas @(!Options.TrueColor ? "is-hidden" : "")"
+                aria-label="True Color RGB ASCII video output"></canvas>
+
+        @if (Options.EnableScanlines)
+        {
+            <div class="scanlines-overlay" aria-hidden="true"></div>
+        }
+
+        @if (Telemetry.Status == PlaybackStatus.Idle && !HasFrame)
+        {
+            <div class="viewport-overlay">
+                <pre class="splash-art">@SplashArt</pre>
+                <p class="splash-subtitle">
+                    Select a built-in FFmpeg demo preset or paste any YouTube URL above to stream live 20 FPS ASCII video.
+                </p>
+                <div class="shortcut-hints">
+                    <span><span class="kbd">Space</span> Play / Pause</span>
+                    <span><span class="kbd">F</span> Fullscreen</span>
+                    <span><span class="kbd">C</span> Copy Frame</span>
+                </div>
+            </div>
+        }
+        else if (Telemetry.Status == PlaybackStatus.Resolving && !HasFrame)
+        {
+            <div class="viewport-overlay">
+                <div class="resolving-spinner" aria-hidden="true"></div>
+                <p class="resolving-title">RESOLVING VIDEO STREAM</p>
+                <p class="resolving-sub">Negotiating media source and warming up FFmpeg raw RGB24 pipeline...</p>
+            </div>
+        }
+        else if (Telemetry.Status == PlaybackStatus.Error)
+        {
+            <div class="viewport-overlay">
+                <div class="error-banner" role="alert">
+                    <p class="error-banner-title">Signal Acquisition Error</p>
+                    <p class="error-banner-message">
+                        @(string.IsNullOrWhiteSpace(Telemetry.ErrorMessage)
+                            ? "Unable to stream the requested video source."
+                            : Telemetry.ErrorMessage)
+                    </p>
+                    @if (OnRetry.HasDelegate)
+                    {
+                        <button type="button" class="btn btn-primary" @onclick="() => OnRetry.InvokeAsync()">
+                            Retry Stream
+                        </button>
+                    }
+                </div>
+            </div>
+        }
+    </div>
+</section>
+
+@code {
+    private const string SplashArt = """
+     ___   _____  _____ _____ _____    _____ _____ _   _______ _____ _____
+    / _ \ /  ___|/  __ \_   _|_   _|  /  ___|_   _| | | |  _  \_   _|  _  |
+   / /_\ \\ `--. | /  \/ | |   | |    \ `--.  | | | | | | | | | | | | | | |
+   |  _  | `--. \| |     | |   | |     `--. \ | | | | | | | | | | | | | | |
+   | | | |/\__/ /| \__/\_| |_ _| |_   /\__/ / | | | |_| | |/ / _| |_\ \_/ /
+   \_| |_/\____/  \____/\___/ \___/   \____/  \_/  \___/|___/  \___/ \___/
+""";
+
+    private ElementReference _viewportContainer;
+    private ElementReference _preElement;
+    private ElementReference _canvasElement;
+
+    public ElementReference ViewportContainer => _viewportContainer;
+    public ElementReference PreElement => _preElement;
+    public ElementReference CanvasElement => _canvasElement;
+
+    [Parameter] public StreamTelemetry Telemetry { get; set; } = StreamTelemetry.Initial();
+    [Parameter] public AsciiRenderOptions Options { get; set; } = new();
+    [Parameter] public bool HasFrame { get; set; }
+    [Parameter] public EventCallback OnRetry { get; set; }
+
+    private string GetThemeClass() => Options.Theme switch
+    {
+        ColorTheme.PhosphorGreen => "theme-phosphor",
+        ColorTheme.AmberCrt => "theme-amber",
+        ColorTheme.ClassicWhite => "theme-white",
+        ColorTheme.TrueColorRgb => "theme-rgb",
+        _ => "theme-phosphor"
+    };
+
+    private string GetBadgeClass() => Telemetry.Status switch
+    {
+        PlaybackStatus.Streaming => "live",
+        PlaybackStatus.Paused => "paused",
+        PlaybackStatus.Resolving => "resolving",
+        PlaybackStatus.Error => "error",
+        PlaybackStatus.Ended => "ended",
+        _ => "idle"
+    };
+
+    private string GetBadgeText() => Telemetry.Status switch
+    {
+        PlaybackStatus.Streaming => $"LIVE {Telemetry.ActualFps:0.0} FPS",
+        PlaybackStatus.Paused => "PAUSED",
+        PlaybackStatus.Resolving => "RESOLVING",
+        PlaybackStatus.Error => "ERROR",
+        PlaybackStatus.Ended => "ENDED",
+        _ => "STANDBY"
+    };
+}

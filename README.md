@@ -1,0 +1,99 @@
+# YouTube ASCII Studio (Blazor Server)
+
+A real-time Blazor Server studio that streams YouTube videos, direct video URLs, and built-in procedural `ffmpeg` demos directly into crisp, live **20–30 FPS ASCII art** in the browser — complete with True Color RGB canvas rendering, retro CRT themes, live telemetry, and interactive controls.
+
+## Features
+
+- **Live 20–30 FPS ASCII Streaming**: Real-time `ffmpeg` frame decoding piped straight into a low-allocation `Span<byte>` Rec.709 luminance converter (`ArrayPool<byte>` buffers + busy-guard frame dropping so latency never piles up).
+- **Zero-Diff Direct Browser Rendering**: Pushes ASCII frames over SignalR directly into `window.asciiRenderer` (`<pre>` text node for monochrome phosphor themes, DPI-scaled HTML5 `<canvas>` for True Color RGB) — bypassing Blazor DOM diffing per frame.
+- **YouTube, Direct URL & Instant Demo Modes**:
+  - Paste any YouTube URL (`watch?v=`, `youtu.be/`, `shorts/`, `embed/`, `live/`, `m.youtube.com`) or 11-character video ID (resolved via `YoutubeExplode`, with automatic `yt-dlp` fallback when installed).
+  - Paste any direct HTTP/HTTPS video stream URL.
+  - One-click built-in `ffmpeg` `lavfi` demos (`SMPTE Motion Test`, `Mandelbrot Zoom`, `Game of Life`, `RGB Color Waves`) that work offline with zero setup.
+- **5 Character Ramps**: `Standard` (` .:-=+*#%@`), `Detailed` (70-character classic ramp), `Blocks` (` ░▒▓█`), `Matrix` (` .:01`), and `Minimal` (` .+*#`).
+- **4 CRT & Color Themes**: `Phosphor Green`, `Amber CRT`, `Classic White`, and `True Color RGB` (`<canvas>`), plus optional CRT scanlines, live contrast slider (`0.5–2.5`), invert toggle, column width (`40–200`), and target FPS (`5–30`).
+- **Live Telemetry HUD & Export**: Real-time Actual vs Target FPS, grid resolution, conversion latency (ms), frames rendered/dropped, seek bar (for VODs with duration), copy-frame to clipboard, and `.txt` frame download.
+- **Zero-Leak Process Lifecycle**: Pausing stops `ffmpeg` immediately (0% CPU) while preserving position; disconnecting or stopping guarantees process-tree termination.
+
+## Prerequisites
+
+- **[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)**
+- **[ffmpeg](https://ffmpeg.org/)** installed and available on `PATH`
+- **Optional: [yt-dlp](https://github.com/yt-dlp/yt-dlp)** on `PATH` as an automatic fallback if YouTube changes stream signatures
+
+Verify tools are available:
+
+```bash
+dotnet --version
+ffmpeg -version
+```
+
+## Quick Start
+
+Run the Blazor Server app:
+
+```bash
+dotnet run --project src/YoutubeAsciiBlazor
+```
+
+Then open **http://localhost:5180** in your browser, click any built-in Demo preset (or paste a YouTube URL), and enjoy live 20 FPS ASCII playback.
+
+Run the automated unit & real `ffmpeg` integration test suite:
+
+```bash
+dotnet test
+```
+
+## Keyboard Shortcuts
+
+Shortcuts work whenever focus is outside text inputs/selects:
+
+| Key | Action |
+| --- | --- |
+| `Space` | Play / Pause stream |
+| `F` | Toggle fullscreen viewport |
+| `C` | Copy current ASCII frame to clipboard |
+
+## Architecture Overview
+
+```text
+YouTube URL / Direct URL / demo://*
+        │
+        ▼
+YouTubeVideoSourceResolver   (YoutubeExplode -> yt-dlp fallback -> DirectUrl / DemoLavfi)
+        │  VideoInfo
+        ▼
+FfmpegFrameStream            (ffmpeg -re raw rgb24 pipe + ArrayPool<byte>.Shared)
+        │  IAsyncEnumerable<RawVideoFrame>
+        ▼
+AsciiConverter               (Span Rec.709 luma, contrast/invert, 5 ramps, optional RGB copy)
+        │  AsciiFrame
+        ▼
+AsciiPlaybackSession         (Scoped per Blazor circuit, non-blocking busy-guard, 250ms HUD telemetry)
+        │  SignalR JS Interop (zero per-frame StateHasChanged)
+        ▼
+window.asciiRenderer         (<pre> direct textContent for Mono | <canvas> DPR grid for True Color RGB)
+```
+
+### Project Layout
+
+- `src/YoutubeAsciiBlazor/Models/AsciiModels.cs` — immutable records & enums (`AsciiRenderOptions`, `VideoInfo`, `AsciiFrame`, `StreamTelemetry`, `DemoPreset`)
+- `src/YoutubeAsciiBlazor/Services/` — `AsciiConverter`, `YouTubeVideoSourceResolver`, `FfmpegFrameStream`, `AsciiPlaybackSession`
+- `src/YoutubeAsciiBlazor/Components/Studio/` — `UrlSourceBar`, `AsciiViewport`, `StreamHud`, `ControlDeck`
+- `src/YoutubeAsciiBlazor/wwwroot/js/asciiRenderer.js` — high-FPS `<pre>` & `<canvas>` renderer + keyboard shortcuts
+- `tests/YoutubeAsciiBlazor.Tests/` — xUnit unit tests and live `ffmpeg` integration tests
+
+## Pushing to a Fresh GitHub Repository
+
+From inside the `youtube-ascii-blazor` directory:
+
+```bash
+cd /home/mustafolins/Documents/GitHub/youtube-ascii-blazor
+git add .
+git commit -m "Initial commit: YouTube ASCII Studio in Blazor Server"
+git branch -M main
+git remote add origin https://github.com/<your-username>/youtube-ascii-blazor.git
+git push -u origin main
+```
+
+*(If you use the GitHub CLI, you can create and push in one step after committing: `gh repo create youtube-ascii-blazor --public --source=. --remote=origin --push`.)*
