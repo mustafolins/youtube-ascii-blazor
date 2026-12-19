@@ -1,18 +1,11 @@
 using Microsoft.AspNetCore.Components;
 using YoutubeAsciiBlazor.Models;
+using YoutubeAsciiBlazor.Services;
 
 namespace YoutubeAsciiBlazor.Components.Studio;
 
 public partial class UrlSourceBar
 {
-    private sealed record SampleVideo(string Label, string Url);
-
-    private static readonly SampleVideo[] YouTubeSamples =
-    [
-        new("Big Buck Bunny", "https://www.youtube.com/watch?v=aqz-KE-bpKQ"),
-        new("Rick Astley", "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
-    ];
-
     [Parameter] public string SourceUrl { get; set; } = string.Empty;
     [Parameter] public EventCallback<string> SourceUrlChanged { get; set; }
     [Parameter] public IReadOnlyList<DemoPreset> DemoPresets { get; set; } = [];
@@ -45,6 +38,33 @@ public partial class UrlSourceBar
         SourceUrl = uri;
         await SourceUrlChanged.InvokeAsync(uri);
         await OnStartStream.InvokeAsync(uri);
+    }
+
+    private async Task SelectRandomYouTubeAsync()
+    {
+        string? currentSource = string.IsNullOrWhiteSpace(ActiveSourceInput)
+            ? SourceUrl
+            : ActiveSourceInput;
+
+        YouTubeSample picked = YouTubeSampleCatalog.PickRandom(currentSource);
+        await SelectPresetAsync(picked.Url);
+    }
+
+    private bool IsSampleActive(YouTubeSample sample)
+    {
+        if (string.IsNullOrWhiteSpace(ActiveSourceInput))
+        {
+            return false;
+        }
+
+        if (string.Equals(ActiveSourceInput, sample.Url, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        string? activeId = YouTubeSampleCatalog.TryExtractVideoId(ActiveSourceInput);
+        string? sampleId = YouTubeSampleCatalog.TryExtractVideoId(sample.Url);
+        return activeId is not null && string.Equals(activeId, sampleId, StringComparison.Ordinal);
     }
 
     private string GetFfmpegPillClass() =>

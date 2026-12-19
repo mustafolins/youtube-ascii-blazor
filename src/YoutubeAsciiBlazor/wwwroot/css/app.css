@@ -313,7 +313,7 @@ select {
     transition: all 0.15s ease;
 }
 
-.preset-pill:hover {
+.preset-pill:hover:not(:disabled) {
     border-color: var(--border-strong);
     color: var(--text-primary);
     background: var(--bg-panel-elevated);
@@ -329,7 +329,7 @@ select {
     border-color: rgba(56, 189, 248, 0.25);
 }
 
-.preset-pill.youtube-sample:hover {
+.preset-pill.youtube-sample:hover:not(:disabled) {
     border-color: var(--accent-cyan);
     color: #bae6fd;
 }
@@ -338,6 +338,31 @@ select {
     border-color: var(--accent-cyan);
     background: var(--accent-cyan-dim);
     color: #7dd3fc;
+}
+
+.preset-pill.random-sample {
+    border-color: rgba(167, 139, 250, 0.42);
+    background: linear-gradient(135deg, rgba(56, 189, 248, 0.14), rgba(167, 139, 250, 0.18));
+    color: #ddd6fe;
+    font-weight: 600;
+}
+
+.preset-pill.random-sample:hover:not(:disabled) {
+    border-color: #c4b5fd;
+    background: linear-gradient(135deg, rgba(56, 189, 248, 0.24), rgba(167, 139, 250, 0.28));
+    color: #f5f3ff;
+    box-shadow: 0 0 10px rgba(167, 139, 250, 0.22);
+}
+
+.preset-pill.random-sample:active:not(:disabled) {
+    transform: translateY(1px);
+}
+
+.preset-pill:disabled,
+.preset-pill.random-sample:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+    box-shadow: none;
 }
 
 /* ============================================================================

@@ -53,9 +53,9 @@
         <span class="preset-divider" aria-hidden="true"></span>
 
         <span class="preset-group-label">YouTube Samples</span>
-        @foreach (var sample in YouTubeSamples)
+        @foreach (var sample in YouTubeSampleCatalog.FeaturedSamples)
         {
-            var isActive = string.Equals(ActiveSourceInput, sample.Url, StringComparison.OrdinalIgnoreCase);
+            var isActive = IsSampleActive(sample);
             <button type="button"
                     class="preset-pill youtube-sample @(isActive ? "active" : "")"
                     title="@sample.Url"
@@ -63,5 +63,14 @@
                 @sample.Label
             </button>
         }
+
+        <button type="button"
+                class="preset-pill youtube-sample random-sample"
+                title="Pick and stream a random YouTube video"
+                disabled="@(Status == PlaybackStatus.Resolving)"
+                @onclick="SelectRandomYouTubeAsync">
+            <span aria-hidden="true">&#8635;</span>
+            <span>Random</span>
+        </button>
     </div>
 </section>
