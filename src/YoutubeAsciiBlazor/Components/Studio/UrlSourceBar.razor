@@ -5,11 +5,11 @@
             <span>ASCII<span class="brand-accent">//</span>STUDIO</span>
         </div>
 
-        <form class="source-form" @onsubmit="HandleSubmitAsync" @onsubmit:preventDefault>
+        <form class="source-form" @onsubmit="() => ViewModel.SubmitAsync()" @onsubmit:preventDefault>
             <div class="source-input-wrap">
                 <input type="text"
                        class="source-input"
-                       value="@SourceUrl"
+                       value="@ViewModel.SourceUrl"
                        @oninput="HandleInput"
                        placeholder="Paste YouTube URL, 11-char video ID, direct video URL, or demo:// preset..."
                        aria-label="YouTube URL or Video ID"
@@ -19,8 +19,8 @@
 
             <button type="submit"
                     class="btn btn-primary"
-                    disabled="@(string.IsNullOrWhiteSpace(SourceUrl) || Status == PlaybackStatus.Resolving)">
-                @if (Status == PlaybackStatus.Resolving)
+                    disabled="@(!ViewModel.CanSubmit)">
+                @if (ViewModel.IsResolving)
                 {
                     <span>Resolving...</span>
                 }
@@ -31,21 +31,21 @@
             </button>
         </form>
 
-        <div class="ffmpeg-pill @GetFfmpegPillClass()" title="@GetFfmpegTooltip()">
+        <div class="ffmpeg-pill @ViewModel.FfmpegPillClass" title="@ViewModel.FfmpegTooltip">
             <span class="status-dot" aria-hidden="true"></span>
-            <span>@GetFfmpegLabel()</span>
+            <span>@ViewModel.FfmpegLabel</span>
         </div>
     </div>
 
     <div class="source-presets-row">
         <span class="preset-group-label">Demos</span>
-        @foreach (var preset in DemoPresets)
+        @foreach (var preset in ViewModel.DemoPresets)
         {
-            var isActive = string.Equals(ActiveSourceInput, preset.Uri, StringComparison.OrdinalIgnoreCase);
+            var isActive = ViewModel.IsPresetActive(preset);
             <button type="button"
                     class="preset-pill @(isActive ? "active" : "")"
                     title="@preset.Description"
-                    @onclick="() => SelectPresetAsync(preset.Uri)">
+                    @onclick="() => ViewModel.SelectPresetAsync(preset.Uri)">
                 @preset.Name
             </button>
         }
@@ -53,13 +53,13 @@
         <span class="preset-divider" aria-hidden="true"></span>
 
         <span class="preset-group-label">YouTube Samples</span>
-        @foreach (var sample in YouTubeSampleCatalog.FeaturedSamples)
+        @foreach (var sample in ViewModel.FeaturedSamples)
         {
-            var isActive = IsSampleActive(sample);
+            var isActive = ViewModel.IsSampleActive(sample);
             <button type="button"
                     class="preset-pill youtube-sample @(isActive ? "active" : "")"
                     title="@sample.Url"
-                    @onclick="() => SelectPresetAsync(sample.Url)">
+                    @onclick="() => ViewModel.SelectPresetAsync(sample.Url)">
                 @sample.Label
             </button>
         }
@@ -67,8 +67,8 @@
         <button type="button"
                 class="preset-pill youtube-sample random-sample"
                 title="Pick and stream a random YouTube video"
-                disabled="@(Status == PlaybackStatus.Resolving)"
-                @onclick="SelectRandomYouTubeAsync">
+                disabled="@(!ViewModel.CanSelectRandom)"
+                @onclick="() => ViewModel.SelectRandomAsync()">
             <span aria-hidden="true">&#8635;</span>
             <span>Random</span>
         </button>

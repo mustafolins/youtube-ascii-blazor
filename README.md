@@ -102,12 +102,13 @@ window.asciiRenderer         (<pre> direct textContent for Mono | <canvas> DPR g
 - `src/YoutubeAsciiBlazor.MediaWorker/` — Alpine .NET 10 container microservice with `ffmpeg` and `yt-dlp` baked in (`POST /frames`, `POST /audio`, `POST /resolve/ytdlp`, `GET /health`)
 - `src/YoutubeAsciiBlazor.ServiceDefaults/` — shared Aspire defaults (OpenTelemetry tracing/metrics/logging, health checks, service discovery, HTTP resilience)
 - `src/YoutubeAsciiBlazor/Models/AsciiModels.cs` — immutable records & enums (`AsciiRenderOptions`, `VideoInfo` with `AudioStreamUrl`/`HasAudio`, `AsciiFrame`, `StreamTelemetry`, `DemoPreset`)
-- `src/YoutubeAsciiBlazor/Services/` — `AsciiConverter`, `YouTubeVideoSourceResolver`, `RemoteMediaFrameStream`/`RemoteAudioTranscoder` (Aspire sidecar clients), `FfmpegFrameStream`/`LocalAudioTranscoder` (standalone fallbacks), `AudioStreamRegistry`, `AsciiPlaybackSession`, `YouTubeSampleCatalog`
+- `src/YoutubeAsciiBlazor/Services/` — `AsciiConverter`, `YouTubeVideoSourceResolver`, `RemoteMediaFrameStream`/`RemoteAudioTranscoder` (Aspire sidecar clients), `FfmpegFrameStream`/`LocalAudioTranscoder` (standalone fallbacks), `AudioStreamRegistry`, `AsciiPlaybackSession`, `YouTubeSampleCatalog`, `IStudioBrowserInterop`/`StudioBrowserInterop`
+- `src/YoutubeAsciiBlazor/ViewModels/` — MVVM presentation layer (`ViewModelBase`, scoped `StudioViewModel`, `SourceBarViewModel`, `ViewportViewModel`, `StreamHudViewModel`, `ControlDeckViewModel`) decoupling UI state, derived display properties, audio-generation sync, and commands from Razor views
 - `src/YoutubeAsciiBlazor/Program.cs` — Blazor Server host, DI registration, Aspire health checks, and `GET /api/audio/{token}` streaming proxy endpoint
-- `src/YoutubeAsciiBlazor/Components/Pages/` — `Home.razor` + `Home.razor.cs` code-behind orchestrating playback, HUD updates, and audio sync
-- `src/YoutubeAsciiBlazor/Components/Studio/` — `.razor` + `.razor.cs` code-behind component pairs (`UrlSourceBar`, `AsciiViewport`, `StreamHud`, `ControlDeck`)
+- `src/YoutubeAsciiBlazor/Components/Pages/` — thin `Home.razor` + `Home.razor.cs` view binding to `StudioViewModel`
+- `src/YoutubeAsciiBlazor/Components/Studio/` — thin `.razor` + `.razor.cs` views (`UrlSourceBar`, `AsciiViewport`, `StreamHud`, `ControlDeck`) bound to their respective child ViewModels
 - `src/YoutubeAsciiBlazor/wwwroot/js/asciiRenderer.js` — high-FPS `<pre>` & `<canvas>` renderer, `window.asciiAudio` controller, and keyboard shortcuts (`Space`, `M`, `F`, `C`)
-- `tests/YoutubeAsciiBlazor.Tests/` — xUnit unit tests (`AudioStreamRegistryTests`, `VideoSourceResolverTests`, `AsciiConverterTests`) and live `ffmpeg` integration tests
+- `tests/YoutubeAsciiBlazor.Tests/` — xUnit unit tests (`StudioViewModelsTests`, `AudioStreamRegistryTests`, `VideoSourceResolverTests`, `AsciiConverterTests`, `YouTubeSampleCatalogTests`, `RemoteMediaWorkerClientTests`, `MediaWorkerTests`) and live `ffmpeg` integration tests
 
 ## License
 

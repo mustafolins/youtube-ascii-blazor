@@ -1,6 +1,5 @@
-using System.Globalization;
 using Microsoft.AspNetCore.Components;
-using YoutubeAsciiBlazor.Models;
+using YoutubeAsciiBlazor.ViewModels;
 
 namespace YoutubeAsciiBlazor.Components.Studio;
 
@@ -10,60 +9,17 @@ namespace YoutubeAsciiBlazor.Components.Studio;
 /// </summary>
 public partial class StreamHud
 {
-    private bool _isDragging;
-    private double _dragSeconds;
-
-    /// <summary>Gets or sets the current telemetry snapshot rendered in the HUD.</summary>
-    [Parameter] public StreamTelemetry Telemetry { get; set; } = StreamTelemetry.Initial();
-
-    /// <summary>Callback invoked when the user commits a seek position on the timeline slider.</summary>
-    [Parameter] public EventCallback<TimeSpan> OnSeek { get; set; }
-
-    private void BeginDrag()
-    {
-        _isDragging = true;
-        _dragSeconds = Telemetry.Elapsed.TotalSeconds;
-    }
+    /// <summary>Gets or sets the stream HUD view model bound to this component.</summary>
+    [Parameter, EditorRequired]
+    public StreamHudViewModel ViewModel { get; set; } = default!;
 
     private void HandleSeekInput(ChangeEventArgs e)
     {
-        _isDragging = true;
-        if (double.TryParse(e.Value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
-        {
-            _dragSeconds = Math.Max(0, seconds);
-        }
+        ViewModel.UpdateDragFromInput(e.Value?.ToString());
     }
 
-    private async Task HandleSeekCommitAsync(ChangeEventArgs e)
+    private Task HandleSeekCommitAsync(ChangeEventArgs e)
     {
-        _isDragging = false;
-        if (double.TryParse(e.Value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds))
-        {
-            var clamped = Math.Max(0, seconds);
-            await OnSeek.InvokeAsync(TimeSpan.FromSeconds(clamped));
-        }
-    }
-
-    private string GetFpsColorClass()
-    {
-        if (Telemetry.Status != PlaybackStatus.Streaming || Telemetry.TargetFps <= 0)
-        {
-            return string.Empty;
-        }
-
-        var ratio = Telemetry.ActualFps / Telemetry.TargetFps;
-        return ratio >= 0.8 ? "good" : "warn";
-    }
-
-    private static string FormatTime(TimeSpan time)
-    {
-        if (time < TimeSpan.Zero)
-        {
-            time = TimeSpan.Zero;
-        }
-
-        return time.TotalHours >= 1
-            ? time.ToString(@"h\:mm\:ss")
-            : time.ToString(@"mm\:ss");
+        return ViewModel.CommitSeekFromInputAsync(e.Value?.ToString());
     }
 }

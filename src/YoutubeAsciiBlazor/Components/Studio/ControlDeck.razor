@@ -1,91 +1,78 @@
-@using System.Globalization
-
 <section class="studio-panel control-deck" aria-label="Playback and Render Controls">
     <div class="deck-transport-row">
         <div class="transport-group">
             <button type="button"
-                    class="btn @(Telemetry.Status == PlaybackStatus.Streaming ? "" : "btn-primary")"
-                    disabled="@(!CanTogglePlayPause)"
+                    class="@ViewModel.PlayPauseButtonClass"
+                    disabled="@(!ViewModel.CanTogglePlayPause)"
                     title="Play or Pause (Space)"
-                    @onclick="() => OnTogglePlayPause.InvokeAsync()">
-                @if (Telemetry.Status == PlaybackStatus.Streaming)
-                {
-                    <span>&#10074;&#10074; Pause</span>
-                }
-                else if (Telemetry.Status == PlaybackStatus.Paused)
-                {
-                    <span>&#9654; Resume</span>
-                }
-                else
-                {
-                    <span>&#9654; Play</span>
-                }
+                    @onclick="() => ViewModel.TogglePlayPauseAsync()">
+                <span>@ViewModel.PlayPauseLabel</span>
             </button>
 
             <button type="button"
                     class="btn btn-danger"
-                    disabled="@(Telemetry.Status == PlaybackStatus.Idle)"
+                    disabled="@(!ViewModel.CanStop)"
                     title="Stop stream"
-                    @onclick="() => OnStop.InvokeAsync()">
+                    @onclick="() => ViewModel.StopAsync()">
                 &#9632; Stop
             </button>
 
             <button type="button"
-                    class="btn @(CopiedRecently ? "btn-success" : "")"
-                    disabled="@(!HasFrame)"
+                    class="@ViewModel.CopyButtonClass"
+                    disabled="@(!ViewModel.HasFrame)"
                     title="Copy current ASCII frame to clipboard (C)"
-                    @onclick="() => OnCopyFrame.InvokeAsync()">
-                @(CopiedRecently ? "✓ Copied!" : "Copy Frame")
+                    @onclick="() => ViewModel.CopyFrameAsync()">
+                @ViewModel.CopyButtonLabel
             </button>
 
             <button type="button"
                     class="btn"
-                    disabled="@(!HasFrame)"
+                    disabled="@(!ViewModel.HasFrame)"
                     title="Download current ASCII frame as .txt"
-                    @onclick="() => OnDownloadFrame.InvokeAsync()">
+                    @onclick="() => ViewModel.DownloadFrameAsync()">
                 Download .txt
             </button>
 
             <button type="button"
                     class="btn"
                     title="Toggle fullscreen viewport (F)"
-                    @onclick="() => OnToggleFullscreen.InvokeAsync()">
-                @(IsFullscreen ? "Exit Fullscreen" : "Fullscreen")
+                    @onclick="() => ViewModel.ToggleFullscreenAsync()">
+                @ViewModel.FullscreenButtonLabel
             </button>
         </div>
 
         <div class="theme-selector" role="group" aria-label="Color Theme">
             <button type="button"
-                    class="theme-chip @(Options.Theme == ColorTheme.PhosphorGreen ? "active" : "")"
-                    @onclick="() => SetThemeAsync(ColorTheme.PhosphorGreen)">
+                    class="theme-chip @(ViewModel.IsThemeActive(ColorTheme.PhosphorGreen) ? "active" : "")"
+                    @onclick="() => ViewModel.SetThemeAsync(ColorTheme.PhosphorGreen)">
                 <span class="swatch swatch-phosphor" aria-hidden="true"></span>
                 <span>Phosphor Green</span>
             </button>
 
             <button type="button"
-                    class="theme-chip theme-amber-chip @(Options.Theme == ColorTheme.AmberCrt ? "active" : "")"
-                    @onclick="() => SetThemeAsync(ColorTheme.AmberCrt)">
+                    class="theme-chip theme-amber-chip @(ViewModel.IsThemeActive(ColorTheme.AmberCrt) ? "active" : "")"
+                    @onclick="() => ViewModel.SetThemeAsync(ColorTheme.AmberCrt)">
                 <span class="swatch swatch-amber" aria-hidden="true"></span>
                 <span>Amber CRT</span>
             </button>
 
             <button type="button"
-                    class="theme-chip theme-white-chip @(Options.Theme == ColorTheme.ClassicWhite ? "active" : "")"
-                    @onclick="() => SetThemeAsync(ColorTheme.ClassicWhite)">
+                    class="theme-chip theme-white-chip @(ViewModel.IsThemeActive(ColorTheme.ClassicWhite) ? "active" : "")"
+                    @onclick="() => ViewModel.SetThemeAsync(ColorTheme.ClassicWhite)">
                 <span class="swatch swatch-white" aria-hidden="true"></span>
                 <span>Classic White</span>
             </button>
 
             <button type="button"
-                    class="theme-chip theme-paper-chip @(Options.Theme == ColorTheme.LightPaper ? "active" : "")"
-                    @onclick="() => SetThemeAsync(ColorTheme.LightPaper)">
+                    class="theme-chip theme-paper-chip @(ViewModel.IsThemeActive(ColorTheme.LightPaper) ? "active" : "")"
+                    @onclick="() => ViewModel.SetThemeAsync(ColorTheme.LightPaper)">
                 <span class="swatch swatch-paper" aria-hidden="true"></span>
                 <span>Light Paper</span>
             </button>
 
             <button type="button"
-                    class="theme-chip theme-rgb-chip @(Options.Theme == ColorTheme.TrueColorRgb ? "active" : "")"
-                    @onclick="() => SetThemeAsync(ColorTheme.TrueColorRgb)">
+                    class="theme-chip theme-rgb-chip @(ViewModel.IsThemeActive(ColorTheme.TrueColorRgb) ? "active" : "")"
+                    @onclick="() => ViewModel.SetThemeAsync(ColorTheme.TrueColorRgb)">
                 <span class="swatch swatch-rgb" aria-hidden="true"></span>
                 <span>True Color RGB</span>
             </button>
@@ -96,7 +83,7 @@
         <div class="control-field">
             <div class="control-header">
                 <label class="control-label" for="ctrl-fps">Target FPS</label>
-                <span class="control-value">@Options.TargetFps FPS</span>
+                <span class="control-value">@ViewModel.Options.TargetFps FPS</span>
             </div>
             <input id="ctrl-fps"
                    type="range"
@@ -104,14 +91,14 @@
                    min="5"
                    max="30"
                    step="1"
-                   value="@Options.TargetFps"
+                   value="@ViewModel.Options.TargetFps"
                    @oninput="HandleTargetFpsInputAsync" />
         </div>
 
         <div class="control-field">
             <div class="control-header">
                 <label class="control-label" for="ctrl-cols">Width / Columns</label>
-                <span class="control-value">@Options.Columns cols</span>
+                <span class="control-value">@ViewModel.Options.Columns cols</span>
             </div>
             <input id="ctrl-cols"
                    type="range"
@@ -119,14 +106,14 @@
                    min="40"
                    max="200"
                    step="2"
-                   value="@Options.Columns"
+                   value="@ViewModel.Options.Columns"
                    @oninput="HandleColumnsInputAsync" />
         </div>
 
         <div class="control-field">
             <div class="control-header">
                 <label class="control-label" for="ctrl-contrast">Contrast</label>
-                <span class="control-value">@Options.Contrast.ToString("0.00", CultureInfo.InvariantCulture)&times;</span>
+                <span class="control-value">@ViewModel.ContrastText&times;</span>
             </div>
             <input id="ctrl-contrast"
                    type="range"
@@ -134,18 +121,18 @@
                    min="0.5"
                    max="2.5"
                    step="0.05"
-                   value="@Options.Contrast.ToString("0.00", CultureInfo.InvariantCulture)"
+                   value="@ViewModel.ContrastText"
                    @oninput="HandleContrastInputAsync" />
         </div>
 
         <div class="control-field">
             <div class="control-header">
                 <label class="control-label" for="ctrl-charset">Character Set</label>
-                <span class="control-value">@Options.CharacterSet</span>
+                <span class="control-value">@ViewModel.Options.CharacterSet</span>
             </div>
             <select id="ctrl-charset"
                     class="control-select"
-                    value="@Options.CharacterSet"
+                    value="@ViewModel.Options.CharacterSet"
                     @onchange="HandleCharacterSetChangeAsync">
                 <option value="@CharacterSetPreset.Standard">Standard (.:-=+*#%@@)</option>
                 <option value="@CharacterSetPreset.Detailed">Detailed (70-char)</option>
@@ -158,11 +145,11 @@
         <div class="control-field">
             <div class="control-header">
                 <label class="control-label" for="ctrl-bgmode">Background</label>
-                <span class="control-value">@FormatBackgroundMode(Options.BackgroundMode)</span>
+                <span class="control-value">@ViewModel.BackgroundModeText</span>
             </div>
             <select id="ctrl-bgmode"
                     class="control-select"
-                    value="@Options.BackgroundMode"
+                    value="@ViewModel.Options.BackgroundMode"
                     @onchange="HandleBackgroundModeChangeAsync">
                 <option value="@BackgroundMode.Backlight">Backlight (Glow)</option>
                 <option value="@BackgroundMode.CellTint">Cell Tint (ANSI)</option>
@@ -173,8 +160,8 @@
 
         <div class="control-field">
             <div class="control-header">
-                <label class="control-label" for="ctrl-backlight">@GetBacklightLabel()</label>
-                <span class="control-value">@(Options.BackgroundMode == BackgroundMode.Terminal ? "Off" : $"{Options.BacklightStrength}%")</span>
+                <label class="control-label" for="ctrl-backlight">@ViewModel.BacklightLabel</label>
+                <span class="control-value">@ViewModel.BacklightValueText</span>
             </div>
             <input id="ctrl-backlight"
                    type="range"
@@ -182,41 +169,41 @@
                    min="0"
                    max="100"
                    step="5"
-                   disabled="@(Options.BackgroundMode == BackgroundMode.Terminal)"
-                   value="@Options.BacklightStrength"
+                   disabled="@ViewModel.IsBacklightDisabled"
+                   value="@ViewModel.Options.BacklightStrength"
                    @oninput="HandleBacklightInputAsync" />
         </div>
 
         <div class="control-field audio-control-field" role="group" aria-label="Audio Controls">
             <div class="control-header">
                 <label class="control-label" for="ctrl-volume">Audio</label>
-                @if (AudioAutoplayBlocked)
+                @if (ViewModel.AudioAutoplayBlocked)
                 {
                     <button type="button"
                             class="audio-unmute-pill"
                             title="Browser blocked audio autoplay — click to unmute"
-                            @onclick="() => OnUnmutePrompt.InvokeAsync()">
+                            @onclick="() => ViewModel.UnmutePromptAsync()">
                         Click to Unmute
                     </button>
                 }
-                else if (IsAudioUnavailable)
+                else if (ViewModel.IsAudioUnavailable)
                 {
                     <span class="audio-status-badge" title="Current source has no audio track">No Audio</span>
                 }
                 else
                 {
-                    <span class="control-value">@(IsEffectivelyMuted ? "Muted" : $"{Volume}%")</span>
+                    <span class="control-value">@ViewModel.AudioLevelText</span>
                 }
             </div>
             <div class="audio-control-row">
                 <button type="button"
-                        class="audio-mute-btn @(IsEffectivelyMuted ? "is-muted" : "")"
-                        disabled="@IsAudioUnavailable"
-                        aria-label="@(IsEffectivelyMuted ? "Unmute audio" : "Mute audio")"
-                        aria-pressed="@IsEffectivelyMuted"
-                        title="@(IsEffectivelyMuted ? "Unmute audio (M)" : "Mute audio (M)")"
-                        @onclick="() => OnToggleMute.InvokeAsync()">
-                    @if (IsEffectivelyMuted)
+                        class="@ViewModel.MuteButtonCssClass"
+                        disabled="@ViewModel.IsAudioUnavailable"
+                        aria-label="@ViewModel.MuteButtonAriaLabel"
+                        aria-pressed="@ViewModel.IsEffectivelyMuted"
+                        title="@ViewModel.MuteButtonTitle"
+                        @onclick="() => ViewModel.ToggleMuteAsync()">
+                    @if (ViewModel.IsEffectivelyMuted)
                     {
                         <svg class="audio-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
@@ -224,7 +211,7 @@
                             <line x1="17" y1="9" x2="23" y2="15"></line>
                         </svg>
                     }
-                    else if (Volume < 50)
+                    else if (ViewModel.Volume < 50)
                     {
                         <svg class="audio-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
@@ -242,13 +229,13 @@
                 </button>
                 <input id="ctrl-volume"
                        type="range"
-                       class="control-range audio-volume-slider @(IsEffectivelyMuted ? "is-muted" : "")"
+                       class="@ViewModel.VolumeSliderCssClass"
                        min="0"
                        max="100"
                        step="1"
-                       disabled="@IsAudioUnavailable"
+                       disabled="@ViewModel.IsAudioUnavailable"
                        aria-label="Audio volume"
-                       value="@Volume"
+                       value="@ViewModel.Volume"
                        @oninput="HandleVolumeInputAsync" />
             </div>
         </div>
@@ -258,14 +245,14 @@
             <div class="toggle-group">
                 <label class="toggle-label">
                     <input type="checkbox"
-                           checked="@Options.Invert"
+                           checked="@ViewModel.Options.Invert"
                            @onchange="HandleInvertChangeAsync" />
                     <span>Invert</span>
                 </label>
 
                 <label class="toggle-label">
                     <input type="checkbox"
-                           checked="@Options.EnableScanlines"
+                           checked="@ViewModel.Options.EnableScanlines"
                            @onchange="HandleScanlinesChangeAsync" />
                     <span>Scanlines</span>
                 </label>

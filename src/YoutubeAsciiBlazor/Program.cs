@@ -3,6 +3,7 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 using YoutubeAsciiBlazor.Components;
 using YoutubeAsciiBlazor.Models;
 using YoutubeAsciiBlazor.Services;
+using YoutubeAsciiBlazor.ViewModels;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -51,6 +52,8 @@ builder.Services.AddSingleton<IVideoSourceResolver>(sp => new YouTubeVideoSource
     useMediaWorker ? sp.GetService<IHttpClientFactory>() : null));
 builder.Services.AddSingleton<IAudioStreamRegistry, AudioStreamRegistry>();
 builder.Services.AddScoped<IAsciiPlaybackSession, AsciiPlaybackSession>();
+builder.Services.AddScoped<IStudioBrowserInterop, StudioBrowserInterop>();
+builder.Services.AddScoped<StudioViewModel>();
 
 builder.Services.AddHealthChecks()
     .AddAsyncCheck("ffmpeg", async (ct) => HealthCheckResult.Healthy(), tags: ["placeholder"]);

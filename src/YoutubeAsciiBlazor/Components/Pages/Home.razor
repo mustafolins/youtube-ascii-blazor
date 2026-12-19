@@ -4,39 +4,11 @@
 <PageTitle>ASCII Studio — Live YouTube to ASCII</PageTitle>
 
 <main class="studio-workspace">
-    <UrlSourceBar @bind-SourceUrl="_sourceUrl"
-                  DemoPresets="@SourceResolver.DemoPresets"
-                  IsFfmpegAvailable="@_isFfmpegAvailable"
-                  IsCheckingFfmpeg="@_isCheckingFfmpeg"
-                  Status="@_telemetry.Status"
-                  ActiveSourceInput="@_telemetry.CurrentVideo?.SourceInput"
-                  OnStartStream="StartStreamAsync" />
+    <UrlSourceBar ViewModel="ViewModel.SourceBar" />
 
-    <AsciiViewport @ref="_viewport"
-                   Telemetry="@_telemetry"
-                   Options="@_options"
-                   HasFrame="@_hasFrame"
-                   OnRetry="RetryStreamAsync" />
+    <AsciiViewport @ref="_viewport" ViewModel="ViewModel.Viewport" />
 
-    <StreamHud Telemetry="@_telemetry"
-               OnSeek="SeekAsync" />
+    <StreamHud ViewModel="ViewModel.Hud" />
 
-    <ControlDeck Options="@_options"
-                 Telemetry="@_telemetry"
-                 HasFrame="@_hasFrame"
-                 HasSourceUrl="@(!string.IsNullOrWhiteSpace(_sourceUrl))"
-                 IsFullscreen="@_isFullscreen"
-                 CopiedRecently="@_copiedRecently"
-                 IsMuted="@_isMuted"
-                 Volume="@_volume"
-                 AudioAutoplayBlocked="@_audioAutoplayBlocked"
-                 OnTogglePlayPause="TogglePlayPauseAsync"
-                 OnStop="StopAsync"
-                 OnCopyFrame="CopyFrameAsync"
-                 OnDownloadFrame="DownloadFrameAsync"
-                 OnToggleFullscreen="ToggleFullscreenAsync"
-                 OnOptionsChanged="HandleOptionsChangedAsync"
-                 OnToggleMute="ToggleMuteAsync"
-                 OnVolumeChanged="HandleVolumeChangedAsync"
-                 OnUnmutePrompt="HandleUnmutePromptAsync" />
+    <ControlDeck ViewModel="ViewModel.Controls" />
 </main>

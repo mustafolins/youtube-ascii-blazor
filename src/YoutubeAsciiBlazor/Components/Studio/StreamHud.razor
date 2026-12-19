@@ -1,12 +1,10 @@
-@using System.Globalization
-
 <section class="studio-panel stream-hud" aria-label="Stream Telemetry HUD">
     <div class="hud-top-row">
         <div class="hud-video-meta">
-            @if (Telemetry.CurrentVideo is { } video)
+            @if (ViewModel.CurrentVideo is { } video)
             {
                 <span class="hud-video-title" title="@video.Title">@video.Title</span>
-                @if (!string.IsNullOrWhiteSpace(video.Author))
+                @if (ViewModel.HasAuthor)
                 {
                     <span class="hud-video-author" title="@video.Author">by @video.Author</span>
                 }
@@ -21,65 +19,55 @@
         <div class="hud-metrics">
             <div class="hud-metric" title="Actual FPS vs Target FPS">
                 <span class="hud-metric-label">FPS</span>
-                <span class="hud-metric-value @GetFpsColorClass()">@Telemetry.ActualFps.ToString("0.0", CultureInfo.InvariantCulture)</span>
-                <span class="hud-metric-sub">/ @Telemetry.TargetFps</span>
+                <span class="hud-metric-value @ViewModel.FpsColorClass">@ViewModel.ActualFpsText</span>
+                <span class="hud-metric-sub">/ @ViewModel.TargetFps</span>
             </div>
 
             <div class="hud-metric" title="ASCII character grid dimensions">
                 <span class="hud-metric-label">GRID</span>
-                <span class="hud-metric-value">
-                    @(Telemetry.Columns > 0 && Telemetry.Rows > 0
-                        ? $"{Telemetry.Columns}×{Telemetry.Rows}"
-                        : "—")
-                </span>
+                <span class="hud-metric-value">@ViewModel.GridDimensionsText</span>
             </div>
 
             <div class="hud-metric" title="Average RGB-to-ASCII conversion latency">
                 <span class="hud-metric-label">CONV</span>
-                <span class="hud-metric-value">@Telemetry.AverageConversionMs.ToString("0.0", CultureInfo.InvariantCulture) ms</span>
+                <span class="hud-metric-value">@ViewModel.AverageConversionMsText</span>
             </div>
 
             <div class="hud-metric" title="Frames rendered and frames dropped">
                 <span class="hud-metric-label">FRAMES</span>
-                <span class="hud-metric-value">@Telemetry.FramesRendered.ToString("N0")</span>
-                <span class="hud-metric-sub">(@Telemetry.FramesDropped.ToString("N0") drop)</span>
+                <span class="hud-metric-value">@ViewModel.FramesRenderedText</span>
+                <span class="hud-metric-sub">(@ViewModel.FramesDroppedText drop)</span>
             </div>
         </div>
     </div>
 
     <div class="hud-timeline-row">
-        <span class="hud-time">@FormatTime(_isDragging ? TimeSpan.FromSeconds(_dragSeconds) : Telemetry.Elapsed)</span>
+        <span class="hud-time">@ViewModel.ElapsedText</span>
 
-        @if (Telemetry.CurrentVideo?.Duration is { TotalSeconds: > 0 } duration)
+        @if (ViewModel.IsSeekable)
         {
-            var currentSec = _isDragging
-                ? _dragSeconds
-                : Math.Clamp(Telemetry.Elapsed.TotalSeconds, 0, duration.TotalSeconds);
-
             <input type="range"
                    class="hud-seek-slider"
                    min="0"
-                   max="@duration.TotalSeconds.ToString("0.##", CultureInfo.InvariantCulture)"
+                   max="@ViewModel.DurationSecondsAttribute"
                    step="1"
-                   value="@currentSec.ToString("0.##", CultureInfo.InvariantCulture)"
+                   value="@ViewModel.CurrentSeekSecondsAttribute"
                    aria-label="Seek video timeline"
-                   @onpointerdown="BeginDrag"
+                   @onpointerdown="ViewModel.BeginDrag"
                    @oninput="HandleSeekInput"
                    @onchange="HandleSeekCommitAsync" />
 
-            <span class="hud-time right">@FormatTime(duration)</span>
+            <span class="hud-time right">@ViewModel.DurationText</span>
         }
         else
         {
             <div class="hud-live-bar" aria-hidden="true">
-                @if (Telemetry.Status == PlaybackStatus.Streaming)
+                @if (ViewModel.ShowLiveBarFill)
                 {
                     <div class="hud-live-bar-fill"></div>
                 }
             </div>
-            <span class="hud-live-tag">
-                @(Telemetry.CurrentVideo?.IsSyntheticDemo == true ? "DEMO LOOP" : "LIVE")
-            </span>
+            <span class="hud-live-tag">@ViewModel.LiveTagText</span>
         }
     </div>
 </section>
