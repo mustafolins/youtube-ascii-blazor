@@ -21,15 +21,14 @@ A real-time **.NET Aspire** + **Blazor Server** studio that streams YouTube vide
 
 - **[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)**
 - **[Aspire CLI](https://aspire.dev/)** (`dotnet tool install -g Aspire.Cli` or `curl -sSL https://aspire.dev/install.sh | bash`)
-- **[ffmpeg](https://ffmpeg.org/)** installed and available on `PATH`
-- **Optional: [yt-dlp](https://github.com/yt-dlp/yt-dlp)** on `PATH` as an automatic fallback if YouTube changes stream signatures
+- **[Docker](https://www.docker.com/) or [Podman](https://podman.io/)** — Aspire builds and runs the containerized `mediaworker` sidecar with `ffmpeg` and `yt-dlp` pre-installed, so **no local `ffmpeg` or `yt-dlp` install is required** when running via Aspire!
+- *(Standalone fallback only)*: If you run `dotnet run --project src/YoutubeAsciiBlazor` without Aspire, `ffmpeg` on `PATH` is used automatically.
 
 Verify tools are available:
 
 ```bash
 dotnet --version
 aspire --version
-ffmpeg -version
 ```
 
 ## Quick Start (Aspire)
@@ -99,10 +98,11 @@ window.asciiRenderer         (<pre> direct textContent for Mono | <canvas> DPR g
 ### Project Layout
 
 - `aspire.config.json` — Aspire CLI AppHost configuration pointing to `src/YoutubeAsciiBlazor.AppHost`
-- `src/YoutubeAsciiBlazor.AppHost/` — .NET Aspire AppHost (`Aspire.AppHost.Sdk`) orchestrating `webfrontend` with external HTTP endpoints and `/health` checks
+- `src/YoutubeAsciiBlazor.AppHost/` — .NET Aspire AppHost (`Aspire.AppHost.Sdk`) orchestrating the containerized `mediaworker` sidecar (`AddDockerfile`) and `webfrontend` with service discovery, `/health` checks, and OTLP telemetry
+- `src/YoutubeAsciiBlazor.MediaWorker/` — Alpine .NET 10 container microservice with `ffmpeg` and `yt-dlp` baked in (`POST /frames`, `POST /audio`, `POST /resolve/ytdlp`, `GET /health`)
 - `src/YoutubeAsciiBlazor.ServiceDefaults/` — shared Aspire defaults (OpenTelemetry tracing/metrics/logging, health checks, service discovery, HTTP resilience)
 - `src/YoutubeAsciiBlazor/Models/AsciiModels.cs` — immutable records & enums (`AsciiRenderOptions`, `VideoInfo` with `AudioStreamUrl`/`HasAudio`, `AsciiFrame`, `StreamTelemetry`, `DemoPreset`)
-- `src/YoutubeAsciiBlazor/Services/` — `AsciiConverter`, `YouTubeVideoSourceResolver`, `FfmpegFrameStream`, `AudioStreamRegistry`, `AsciiPlaybackSession` (with `YoutubeAsciiBlazor` OTel metrics)
+- `src/YoutubeAsciiBlazor/Services/` — `AsciiConverter`, `YouTubeVideoSourceResolver`, `RemoteMediaFrameStream`/`RemoteAudioTranscoder` (Aspire sidecar clients), `FfmpegFrameStream`/`LocalAudioTranscoder` (standalone fallbacks), `AudioStreamRegistry`, `AsciiPlaybackSession`, `YouTubeSampleCatalog`
 - `src/YoutubeAsciiBlazor/Program.cs` — Blazor Server host, DI registration, Aspire health checks, and `GET /api/audio/{token}` streaming proxy endpoint
 - `src/YoutubeAsciiBlazor/Components/Pages/` — `Home.razor` + `Home.razor.cs` code-behind orchestrating playback, HUD updates, and audio sync
 - `src/YoutubeAsciiBlazor/Components/Studio/` — `.razor` + `.razor.cs` code-behind component pairs (`UrlSourceBar`, `AsciiViewport`, `StreamHud`, `ControlDeck`)

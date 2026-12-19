@@ -1,0 +1,8 @@
+**/bin/
+**/obj/
+YoutubeAsciiBlazor/
+YoutubeAsciiBlazor.AppHost/
+*.user
+*.suo
+.vs/
+.git/

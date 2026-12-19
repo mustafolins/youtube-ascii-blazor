@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
@@ -15,6 +16,7 @@ namespace YoutubeAsciiBlazor.Services;
 public sealed partial class YouTubeVideoSourceResolver : IVideoSourceResolver
 {
     private readonly ILogger<YouTubeVideoSourceResolver>? _logger;
+    private readonly IHttpClientFactory? _httpClientFactory;
     private readonly YoutubeClient _youtubeClient;
 
     private static readonly IReadOnlyList<DemoPreset> BuiltInDemoPresets =
@@ -70,9 +72,13 @@ public sealed partial class YouTubeVideoSourceResolver : IVideoSourceResolver
     /// Initializes a new <see cref="YouTubeVideoSourceResolver"/> instance.
     /// </summary>
     /// <param name="logger">Optional logger for resolution diagnostics and fallback warnings.</param>
-    public YouTubeVideoSourceResolver(ILogger<YouTubeVideoSourceResolver>? logger = null)
+    /// <param name="httpClientFactory">Optional HTTP client factory for delegating <c>yt-dlp</c> fallback to the Aspire <c>mediaworker</c> container.</param>
+    public YouTubeVideoSourceResolver(
+        ILogger<YouTubeVideoSourceResolver>? logger = null,
+        IHttpClientFactory? httpClientFactory = null)
     {
         _logger = logger;
+        _httpClientFactory = httpClientFactory;
         _youtubeClient = new YoutubeClient();
     }
 
@@ -335,44 +341,24 @@ public sealed partial class YouTubeVideoSourceResolver : IVideoSourceResolver
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(20));
 
-        var psi = new ProcessStartInfo("yt-dlp")
+        string? stdout = null;
+        if (_httpClientFactory is not null)
         {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
+            stdout = await TryFetchRemoteYtDlpJsonAsync(videoId, timeoutCts.Token).ConfigureAwait(false);
+        }
 
-        psi.ArgumentList.Add("--no-playlist");
-        psi.ArgumentList.Add("--no-warnings");
-        psi.ArgumentList.Add("-f");
-        psi.ArgumentList.Add("bestvideo[height<=480][height>=144]+bestaudio[ext=m4a]/bestvideo[height<=480][height>=144]+bestaudio/best[height<=480]/worst");
-        psi.ArgumentList.Add("-J");
-        psi.ArgumentList.Add($"https://www.youtube.com/watch?v={videoId}");
+        if (string.IsNullOrWhiteSpace(stdout))
+        {
+            stdout = await TryFetchLocalYtDlpJsonAsync(videoId, timeoutCts.Token).ConfigureAwait(false);
+        }
 
-        Process? process = null;
+        if (string.IsNullOrWhiteSpace(stdout))
+        {
+            return null;
+        }
+
         try
         {
-            process = Process.Start(psi);
-            if (process is null)
-            {
-                return null;
-            }
-
-            Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
-            Task<string> stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
-
-            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
-
-            string stdout = await stdoutTask.ConfigureAwait(false);
-            string stderr = await stderrTask.ConfigureAwait(false);
-
-            if (process.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
-            {
-                _logger?.LogWarning("yt-dlp fallback exited with code {ExitCode}: {Stderr}", process.ExitCode, stderr.Trim());
-                return null;
-            }
-
             using JsonDocument doc = JsonDocument.Parse(stdout);
             JsonElement root = doc.RootElement;
 
@@ -505,6 +491,86 @@ public sealed partial class YouTubeVideoSourceResolver : IVideoSourceResolver
         catch (Exception ex)
         {
             _logger?.LogDebug(ex, "yt-dlp fallback unavailable or failed for video {VideoId}.", videoId);
+            return null;
+        }
+    }
+
+    private async Task<string?> TryFetchRemoteYtDlpJsonAsync(string videoId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            HttpClient client = _httpClientFactory!.CreateClient(MediaWorkerDefaults.HttpClientName);
+            using HttpResponseMessage response = await client
+                .PostAsJsonAsync("/resolve/ytdlp", new { VideoId = videoId }, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogDebug(ex, "Remote mediaworker yt-dlp fallback failed for video {VideoId}.", videoId);
+            return null;
+        }
+    }
+
+    private async Task<string?> TryFetchLocalYtDlpJsonAsync(string videoId, CancellationToken cancellationToken)
+    {
+        var psi = new ProcessStartInfo("yt-dlp")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        psi.ArgumentList.Add("--no-playlist");
+        psi.ArgumentList.Add("--no-warnings");
+        psi.ArgumentList.Add("-f");
+        psi.ArgumentList.Add("bestvideo[height<=480][height>=144]+bestaudio[ext=m4a]/bestvideo[height<=480][height>=144]+bestaudio/best[height<=480]/worst");
+        psi.ArgumentList.Add("-J");
+        psi.ArgumentList.Add($"https://www.youtube.com/watch?v={videoId}");
+
+        Process? process = null;
+        try
+        {
+            process = Process.Start(psi);
+            if (process is null)
+            {
+                return null;
+            }
+
+            Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+            Task<string> stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
+
+            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+
+            string stdout = await stdoutTask.ConfigureAwait(false);
+            string stderr = await stderrTask.ConfigureAwait(false);
+
+            if (process.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
+            {
+                _logger?.LogWarning("Local yt-dlp fallback exited with code {ExitCode}: {Stderr}", process.ExitCode, stderr.Trim());
+                return null;
+            }
+
+            return stdout;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogDebug(ex, "Local yt-dlp fallback unavailable or failed for video {VideoId}.", videoId);
             return null;
         }
         finally

@@ -161,6 +161,25 @@ public interface IFfmpegFrameStream
 }
 
 /// <summary>
+/// Transcodes a resolved video's audio stream into live MP3 bytes written directly to an output stream.
+/// </summary>
+public interface IAudioTranscoder
+{
+    /// <summary>
+    /// Streams transcoded MP3 audio bytes for <paramref name="video"/> starting at <paramref name="startOffset"/> into <paramref name="output"/>.
+    /// </summary>
+    /// <param name="video">Resolved video metadata containing a valid <see cref="VideoInfo.AudioStreamUrl"/>.</param>
+    /// <param name="startOffset">Seek offset into the audio stream.</param>
+    /// <param name="output">Destination stream (typically <c>HttpResponse.Body</c>).</param>
+    /// <param name="cancellationToken">Token used to cancel streaming and terminate transcoding immediately.</param>
+    Task StreamMp3Async(
+        VideoInfo video,
+        TimeSpan startOffset,
+        Stream output,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>
 /// Thread-safe registry mapping per-session audio tokens to active <see cref="VideoInfo"/> records for the server audio proxy endpoint.
 /// </summary>
 public interface IAudioStreamRegistry

@@ -94,8 +94,8 @@ public partial class UrlSourceBar
 
     private string GetFfmpegTooltip() =>
         IsCheckingFfmpeg
-            ? "Checking local FFmpeg availability..."
+            ? "Checking FFmpeg media backend availability..."
             : IsFfmpegAvailable
-                ? "FFmpeg detected on PATH and ready for live frame decoding."
-                : "FFmpeg was not found on PATH. Install FFmpeg to stream video.";
+                ? "FFmpeg media backend is ready for live frame decoding."
+                : "FFmpeg media backend is unavailable. Start via Aspire or install FFmpeg on PATH.";
 }

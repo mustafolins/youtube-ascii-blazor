@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <RootNamespace>YoutubeAsciiBlazor.MediaWorker</RootNamespace>
+    <AssemblyName>YoutubeAsciiBlazor.MediaWorker</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\YoutubeAsciiBlazor.ServiceDefaults\YoutubeAsciiBlazor.ServiceDefaults.csproj" />
+  </ItemGroup>
+
+</Project>
