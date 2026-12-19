@@ -12,6 +12,24 @@ public sealed class AsciiConverter : IAsciiConverter
     private const string MatrixRamp = " .:01";
     private const string MinimalRamp = " .+*#";
 
+    // Perceptual gamma lift (gamma = 0.72) compensates for monospace glyph ink coverage (~35-48% max fill).
+    private const double PerceptualGamma = 0.72;
+    // Smooth chroma blend prevents saturated low-luma hues (e.g. pure blue) from collapsing to space while preserving B < R < G order.
+    private const double ChromaLiftWeight = 0.12;
+    private static readonly double[] GammaLut = BuildGammaLut();
+
+    private static double[] BuildGammaLut()
+    {
+        var lut = new double[256];
+        lut[0] = 0.0;
+        for (int i = 1; i < 255; i++)
+        {
+            lut[i] = Math.Pow(i / 255.0, PerceptualGamma);
+        }
+        lut[255] = 1.0;
+        return lut;
+    }
+
     public string GetCharacterRamp(CharacterSetPreset preset) => preset switch
     {
         CharacterSetPreset.Standard => StandardRamp,
@@ -67,7 +85,8 @@ public sealed class AsciiConverter : IAsciiConverter
         string ramp = GetCharacterRamp(options.CharacterSet);
         int maxIndex = ramp.Length - 1;
         double contrast = Math.Clamp(options.Contrast, 0.5, 2.5);
-        bool invert = options.Invert;
+        // LightPaper renders dark ink on bright paper, so invert luminance automatically unless user toggles Invert.
+        bool effectiveInvert = options.Invert ^ (options.Theme == ColorTheme.LightPaper);
         bool applyContrast = Math.Abs(contrast - 1.0) > 1e-6;
 
         int totalChars = pixelCount + (rows - 1);
@@ -77,6 +96,7 @@ public sealed class AsciiConverter : IAsciiConverter
         try
         {
             Span<char> output = charBuffer.AsSpan(0, totalChars);
+            double[] gammaLut = GammaLut;
             int srcIndex = 0;
             int dstIndex = 0;
             const double inv255 = 1.0 / 255.0;
@@ -90,23 +110,30 @@ public sealed class AsciiConverter : IAsciiConverter
                     byte b = rgb24[srcIndex + 2];
                     srcIndex += 3;
 
-                    double luma = (0.2126 * r + 0.7152 * g + 0.0722 * b) * inv255;
+                    double rec709 = (0.2126 * r + 0.7152 * g + 0.0722 * b) * inv255;
+                    byte maxChannel = r >= g ? (r >= b ? r : b) : (g >= b ? g : b);
+                    double maxCh = maxChannel * inv255;
+                    double luma = rec709 + ChromaLiftWeight * (maxCh - rec709);
 
                     if (applyContrast)
                     {
                         luma = (luma - 0.5) * contrast + 0.5;
                     }
 
-                    if (luma < 0.0)
+                    if (luma <= 0.0)
                     {
                         luma = 0.0;
                     }
-                    else if (luma > 1.0)
+                    else if (luma >= 1.0)
                     {
                         luma = 1.0;
                     }
+                    else
+                    {
+                        luma = gammaLut[(int)(luma * 255.0 + 0.5)];
+                    }
 
-                    if (invert)
+                    if (effectiveInvert)
                     {
                         luma = 1.0 - luma;
                     }

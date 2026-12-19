@@ -14,7 +14,16 @@ public enum ColorTheme
     PhosphorGreen,
     AmberCrt,
     ClassicWhite,
+    LightPaper,
     TrueColorRgb
+}
+
+public enum BackgroundMode
+{
+    Backlight,
+    CellTint,
+    Ambient,
+    Terminal
 }
 
 public enum PlaybackStatus
@@ -33,10 +42,12 @@ public sealed record AsciiRenderOptions
     public int TargetFps { get; init; } = 20;
     public CharacterSetPreset CharacterSet { get; init; } = CharacterSetPreset.Standard;
     public ColorTheme Theme { get; init; } = ColorTheme.PhosphorGreen;
+    public BackgroundMode BackgroundMode { get; init; } = BackgroundMode.Backlight;
+    public int BacklightStrength { get; init; } = 45;
     public bool Invert { get; init; }
-    public double Contrast { get; init; } = 1.15;
+    public double Contrast { get; init; } = 1.0;
     public double CharAspectRatio { get; init; } = 0.48;
-    public bool EnableScanlines { get; init; } = true;
+    public bool EnableScanlines { get; init; }
 
     public bool TrueColor => Theme == ColorTheme.TrueColorRgb;
 
@@ -44,6 +55,7 @@ public sealed record AsciiRenderOptions
     {
         Columns = Math.Clamp(Columns, 40, 200),
         TargetFps = Math.Clamp(TargetFps, 5, 30),
+        BacklightStrength = Math.Clamp(BacklightStrength, 0, 100),
         Contrast = Math.Clamp(Contrast, 0.5, 2.5),
         CharAspectRatio = Math.Clamp(CharAspectRatio, 0.30, 0.75)
     };

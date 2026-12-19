@@ -77,6 +77,13 @@
             </button>
 
             <button type="button"
+                    class="theme-chip theme-paper-chip @(Options.Theme == ColorTheme.LightPaper ? "active" : "")"
+                    @onclick="() => SetThemeAsync(ColorTheme.LightPaper)">
+                <span class="swatch swatch-paper" aria-hidden="true"></span>
+                <span>Light Paper</span>
+            </button>
+
+            <button type="button"
                     class="theme-chip theme-rgb-chip @(Options.Theme == ColorTheme.TrueColorRgb ? "active" : "")"
                     @onclick="() => SetThemeAsync(ColorTheme.TrueColorRgb)">
                 <span class="swatch swatch-rgb" aria-hidden="true"></span>
@@ -140,12 +147,44 @@
                     class="control-select"
                     value="@Options.CharacterSet"
                     @onchange="HandleCharacterSetChangeAsync">
-                <option value="@CharacterSetPreset.Standard">Standard ( .:-=+*#%@@)</option>
+                <option value="@CharacterSetPreset.Standard">Standard (.:-=+*#%@@)</option>
                 <option value="@CharacterSetPreset.Detailed">Detailed (70-char)</option>
-                <option value="@CharacterSetPreset.Blocks">Blocks ( ░▒▓█)</option>
-                <option value="@CharacterSetPreset.Matrix">Matrix ( .:01)</option>
-                <option value="@CharacterSetPreset.Minimal">Minimal ( .+*#)</option>
+                <option value="@CharacterSetPreset.Blocks">Blocks (░▒▓█)</option>
+                <option value="@CharacterSetPreset.Matrix">Matrix (.:01)</option>
+                <option value="@CharacterSetPreset.Minimal">Minimal (.+*#)</option>
             </select>
+        </div>
+
+        <div class="control-field">
+            <div class="control-header">
+                <label class="control-label" for="ctrl-bgmode">Background</label>
+                <span class="control-value">@FormatBackgroundMode(Options.BackgroundMode)</span>
+            </div>
+            <select id="ctrl-bgmode"
+                    class="control-select"
+                    value="@Options.BackgroundMode"
+                    @onchange="HandleBackgroundModeChangeAsync">
+                <option value="@BackgroundMode.Backlight">Backlight (Glow)</option>
+                <option value="@BackgroundMode.CellTint">Cell Tint (ANSI)</option>
+                <option value="@BackgroundMode.Ambient">Ambient (Scene)</option>
+                <option value="@BackgroundMode.Terminal">Terminal (Dark)</option>
+            </select>
+        </div>
+
+        <div class="control-field">
+            <div class="control-header">
+                <label class="control-label" for="ctrl-backlight">@GetBacklightLabel()</label>
+                <span class="control-value">@(Options.BackgroundMode == BackgroundMode.Terminal ? "Off" : $"{Options.BacklightStrength}%")</span>
+            </div>
+            <input id="ctrl-backlight"
+                   type="range"
+                   class="control-range"
+                   min="0"
+                   max="100"
+                   step="5"
+                   disabled="@(Options.BackgroundMode == BackgroundMode.Terminal)"
+                   value="@Options.BacklightStrength"
+                   @oninput="HandleBacklightInputAsync" />
         </div>
 
         <div class="control-field">
@@ -237,6 +276,42 @@
 
         return Task.CompletedTask;
     }
+
+    private Task HandleBackgroundModeChangeAsync(ChangeEventArgs e)
+    {
+        if (Enum.TryParse<BackgroundMode>(e.Value?.ToString(), out var mode))
+        {
+            return OnOptionsChanged.InvokeAsync(Options with { BackgroundMode = mode });
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private Task HandleBacklightInputAsync(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var strength))
+        {
+            return OnOptionsChanged.InvokeAsync((Options with { BacklightStrength = strength }).Normalized());
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private static string FormatBackgroundMode(BackgroundMode mode) => mode switch
+    {
+        BackgroundMode.Backlight => "Backlight",
+        BackgroundMode.CellTint => "Cell Tint",
+        BackgroundMode.Ambient => "Ambient",
+        BackgroundMode.Terminal => "Terminal",
+        _ => "Backlight"
+    };
+
+    private string GetBacklightLabel() => Options.BackgroundMode switch
+    {
+        BackgroundMode.CellTint => "Cell Tint",
+        BackgroundMode.Ambient => "Ambient Glow",
+        _ => "Backlight"
+    };
 
     private Task HandleInvertChangeAsync(ChangeEventArgs e)
     {

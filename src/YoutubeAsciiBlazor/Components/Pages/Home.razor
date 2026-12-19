@@ -5,6 +5,7 @@
 @inject IAsciiPlaybackSession Session
 @inject IVideoSourceResolver SourceResolver
 @inject IFfmpegFrameStream FfmpegStream
+@inject IAsciiConverter AsciiConverter
 @inject IJSRuntime JS
 
 <PageTitle>ASCII Studio — Live YouTube to ASCII</PageTitle>
@@ -106,36 +107,47 @@
         // Track first frame availability without triggering per-frame Blazor re-renders.
         _hasFrame = true;
 
-        await RenderFrameToJsAsync(frame, _options.TrueColor);
+        await RenderFrameToJsAsync(frame, _options);
     }
 
-    private async Task RenderFrameToJsAsync(AsciiFrame frame, bool useColor)
+    private async Task RenderFrameToJsAsync(AsciiFrame frame, AsciiRenderOptions renderOptions)
     {
         if (_disposed || _viewport is null)
         {
             return;
         }
 
+        var bgMode = renderOptions.BackgroundMode.ToString();
         try
         {
-            if (useColor)
+            if (renderOptions.TrueColor)
             {
                 await JS.InvokeVoidAsync(
                     "asciiRenderer.renderColor",
                     _viewport.CanvasElement,
+                    _viewport.ViewportScreen,
                     frame.Text,
                     frame.RgbBytes ?? Array.Empty<byte>(),
                     frame.Columns,
-                    frame.Rows);
+                    frame.Rows,
+                    bgMode,
+                    renderOptions.BacklightStrength);
             }
             else
             {
+                var rampChars = AsciiConverter.GetCharacterRamp(renderOptions.CharacterSet);
                 await JS.InvokeVoidAsync(
                     "asciiRenderer.renderMono",
                     _viewport.PreElement,
+                    _viewport.UnderlayCanvasElement,
+                    _viewport.ViewportScreen,
                     frame.Text,
                     frame.Columns,
-                    frame.Rows);
+                    frame.Rows,
+                    renderOptions.Theme.ToString(),
+                    rampChars,
+                    bgMode,
+                    renderOptions.BacklightStrength);
             }
         }
         catch (JSDisconnectedException) { }
@@ -238,7 +250,11 @@
             previous.TargetFps != normalized.TargetFps ||
             Math.Abs(previous.CharAspectRatio - normalized.CharAspectRatio) > 0.0001;
 
-        var switchedRenderSurface = previous.TrueColor != normalized.TrueColor;
+        var needsVisualRepaint =
+            previous.TrueColor != normalized.TrueColor ||
+            previous.Theme != normalized.Theme ||
+            previous.BackgroundMode != normalized.BackgroundMode ||
+            previous.BacklightStrength != normalized.BacklightStrength;
 
         if (needsPipelineRestart)
         {
@@ -264,12 +280,11 @@
         {
             await Session.UpdateOptionsAsync(normalized);
 
-            // If user switches between Mono and TrueColor while paused or between frames,
-            // paint the latest frame onto the newly active surface after the DOM class toggles.
-            if (switchedRenderSurface && Session.LatestFrame is { } latest)
+            // Immediately apply surface/theme/background changes on the latest frame even when paused or between frames.
+            if (needsVisualRepaint && Session.LatestFrame is { } latest)
             {
                 StateHasChanged();
-                await RenderFrameToJsAsync(latest, normalized.TrueColor);
+                await RenderFrameToJsAsync(latest, normalized);
             }
         }
     }
@@ -395,7 +410,12 @@
 
         try
         {
-            await JS.InvokeVoidAsync("asciiRenderer.clear", _viewport.PreElement, _viewport.CanvasElement);
+            await JS.InvokeVoidAsync(
+                "asciiRenderer.clear",
+                _viewport.PreElement,
+                _viewport.UnderlayCanvasElement,
+                _viewport.CanvasElement,
+                _viewport.ViewportScreen);
         }
         catch (JSDisconnectedException) { }
         catch (InvalidOperationException) { }

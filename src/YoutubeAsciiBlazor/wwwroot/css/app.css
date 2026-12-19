@@ -372,7 +372,7 @@ select {
     flex: 1;
     width: 100%;
     min-height: 340px;
-    background: var(--bg-screen);
+    background: var(--viewport-ambient-bg, #0b0f14);
     border: 1px solid #161e2b;
     border-radius: 9px;
     display: flex;
@@ -380,13 +380,38 @@ select {
     justify-content: center;
     overflow: hidden;
     padding: 10px;
-    box-shadow: inset 0 0 64px rgba(0, 0, 0, 0.78);
+    box-shadow: inset 0 0 42px rgba(0, 0, 0, 0.35);
+    transition: background-color 0.18s ease;
+}
+
+.mono-stage {
+    position: relative;
+    display: inline-block;
+    line-height: 0;
+}
+
+.ascii-underlay {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 0;
+    image-rendering: auto;
+    border-radius: 2px;
+}
+
+.ascii-underlay.is-pixelated {
+    image-rendering: pixelated;
 }
 
 .ascii-pre {
+    position: relative;
+    z-index: 1;
     margin: 0;
     padding: 0;
     font-family: var(--font-mono);
+    font-weight: 600;
     font-variant-ligatures: none;
     white-space: pre;
     overflow: hidden;
@@ -405,28 +430,55 @@ select {
     display: none !important;
 }
 
-/* Theme styling for mono <pre> */
+/* Theme styling for mono <pre> and viewport surfaces */
 .viewport-screen.theme-phosphor .ascii-pre {
-    color: #39ff6d;
-    text-shadow: 0 0 6px rgba(51, 255, 102, 0.42);
+    color: #4aff7c;
+    text-shadow: 0 0 6px rgba(51, 255, 102, 0.38);
 }
 
 .viewport-screen.theme-amber .ascii-pre {
-    color: #ffb829;
-    text-shadow: 0 0 6px rgba(255, 176, 0, 0.42);
+    color: #ffc13b;
+    text-shadow: 0 0 6px rgba(255, 176, 0, 0.38);
 }
 
 .viewport-screen.theme-white .ascii-pre {
-    color: #e6edf3;
-    text-shadow: 0 0 4px rgba(226, 232, 240, 0.22);
+    color: #f0f6fc;
+    text-shadow: 0 0 4px rgba(226, 232, 240, 0.20);
+}
+
+.viewport-screen.theme-paper {
+    background: var(--viewport-ambient-bg, #f2efe8);
+    border-color: #d7d0c2;
+    box-shadow: inset 0 0 28px rgba(80, 68, 48, 0.12);
+}
+
+.viewport-screen.theme-paper .ascii-pre {
+    color: #1a1e24;
+    text-shadow: none;
+}
+
+.viewport-screen.theme-paper .splash-art {
+    color: #252b34;
+    text-shadow: none;
+}
+
+.viewport-screen.theme-paper .splash-subtitle,
+.viewport-screen.theme-paper .shortcut-hints {
+    color: #4b5563;
+}
+
+.viewport-screen.theme-paper .kbd {
+    background: #e5dfd3;
+    border-color: #c8bfb0;
+    color: #1a1e24;
 }
 
 .viewport-screen.theme-phosphor {
-    box-shadow: inset 0 0 70px rgba(0, 0, 0, 0.8), inset 0 0 24px rgba(51, 255, 102, 0.06);
+    box-shadow: inset 0 0 44px rgba(0, 0, 0, 0.42), inset 0 0 24px rgba(51, 255, 102, 0.07);
 }
 
 .viewport-screen.theme-amber {
-    box-shadow: inset 0 0 70px rgba(0, 0, 0, 0.8), inset 0 0 24px rgba(255, 176, 0, 0.06);
+    box-shadow: inset 0 0 44px rgba(0, 0, 0, 0.42), inset 0 0 24px rgba(255, 176, 0, 0.07);
 }
 
 /* Optional subtle CRT scanlines overlay (never blocks text selection) */
@@ -852,6 +904,11 @@ select {
     background: rgba(226, 232, 240, 0.14);
 }
 
+.theme-chip.active.theme-paper-chip {
+    border-color: #e2d9c8;
+    background: rgba(242, 239, 232, 0.18);
+}
+
 .theme-chip.active.theme-rgb-chip {
     border-color: var(--accent-cyan);
     background: var(--accent-cyan-dim);
@@ -867,15 +924,21 @@ select {
 .swatch-phosphor { background: #33ff66; box-shadow: 0 0 6px #33ff66; }
 .swatch-amber { background: #ffb000; box-shadow: 0 0 6px #ffb000; }
 .swatch-white { background: #e6edf3; }
+.swatch-paper { background: #f2efe8; border: 1px solid #9ca3af; }
 .swatch-rgb { background: conic-gradient(#ef4444, #eab308, #22c55e, #3b82f6, #a855f7, #ef4444); }
 
 .deck-controls-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    gap: 10px 16px;
+    grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+    gap: 10px 14px;
     align-items: center;
     padding-top: 8px;
     border-top: 1px solid var(--border-subtle);
+}
+
+.control-range:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
 }
 
 .control-field {
@@ -912,15 +975,19 @@ select {
 
 .control-select {
     height: 30px;
+    width: 100%;
     padding: 0 8px;
     background: var(--bg-input);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-sm);
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 11.5px;
     color: var(--text-primary);
     outline: none;
     cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .control-select:focus {

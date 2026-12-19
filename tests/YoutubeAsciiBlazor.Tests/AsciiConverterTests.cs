@@ -216,6 +216,7 @@ public class AsciiConverterTests
     [InlineData(ColorTheme.PhosphorGreen)]
     [InlineData(ColorTheme.AmberCrt)]
     [InlineData(ColorTheme.ClassicWhite)]
+    [InlineData(ColorTheme.LightPaper)]
     public void ConvertRgb24_MonoThemesLeaveRgbBytesNull(ColorTheme theme)
     {
         const int cols = 8;
@@ -253,5 +254,61 @@ public class AsciiConverterTests
         Assert.NotNull(frame.RgbBytes);
         Assert.Equal(cols * rows * 3, frame.RgbBytes!.Length);
         Assert.Equal(expectedCopy, frame.RgbBytes);
+    }
+
+    [Fact]
+    public void ConvertRgb24_PureBlueRemainsVisibleOnStandardRamp()
+    {
+        var ramp = _converter.GetCharacterRamp(CharacterSetPreset.Standard);
+        byte[] rgb = [0, 0, 255];
+        var options = new AsciiRenderOptions { CharacterSet = CharacterSetPreset.Standard };
+
+        var frame = _converter.ConvertRgb24(rgb, columns: 1, rows: 1, options, frameNumber: 1, timestamp: TimeSpan.Zero);
+
+        Assert.NotEqual(' ', frame.Text[0]);
+        Assert.True(ramp.IndexOf(frame.Text[0]) >= 2, $"Expected pure blue to map above space/dot, got '{frame.Text[0]}'");
+    }
+
+    [Fact]
+    public void ConvertRgb24_LightPaperAutoInvertsLuminanceForDarkInkOnPaper()
+    {
+        var ramp = _converter.GetCharacterRamp(CharacterSetPreset.Standard);
+        byte[] rgb = [0, 0, 0, 255, 255, 255];
+
+        var paperFrame = _converter.ConvertRgb24(
+            rgb,
+            columns: 2,
+            rows: 1,
+            new AsciiRenderOptions { Theme = ColorTheme.LightPaper, Invert = false },
+            frameNumber: 1,
+            timestamp: TimeSpan.Zero);
+
+        // Dark shadow -> dense ink, bright white -> clean paper space.
+        Assert.Equal(ramp[^1], paperFrame.Text[0]);
+        Assert.Equal(ramp[0], paperFrame.Text[1]);
+
+        var invertedPaperFrame = _converter.ConvertRgb24(
+            rgb,
+            columns: 2,
+            rows: 1,
+            new AsciiRenderOptions { Theme = ColorTheme.LightPaper, Invert = true },
+            frameNumber: 2,
+            timestamp: TimeSpan.Zero);
+
+        Assert.Equal(ramp[0], invertedPaperFrame.Text[0]);
+        Assert.Equal(ramp[^1], invertedPaperFrame.Text[1]);
+    }
+
+    [Fact]
+    public void AsciiRenderOptions_DefaultsToBacklightModeAndClampsStrength()
+    {
+        var defaults = new AsciiRenderOptions();
+        Assert.Equal(BackgroundMode.Backlight, defaults.BackgroundMode);
+        Assert.Equal(45, defaults.BacklightStrength);
+        Assert.Equal(1.0, defaults.Contrast);
+        Assert.False(defaults.EnableScanlines);
+
+        Assert.Equal(0, (defaults with { BacklightStrength = -25 }).Normalized().BacklightStrength);
+        Assert.Equal(100, (defaults with { BacklightStrength = 250 }).Normalized().BacklightStrength);
     }
 }

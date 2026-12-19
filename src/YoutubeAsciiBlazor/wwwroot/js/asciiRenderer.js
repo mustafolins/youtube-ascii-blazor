@@ -2,14 +2,68 @@
     'use strict';
 
     const MONO_FONT_STACK = "'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
-    const BG_COLOR = '#05070a';
-    const LINE_HEIGHT_RATIO = 1.18;
+    const FONT_WEIGHT = '600';
+    const TERMINAL_BG = '#05070a';
+    const BACKLIGHT_FLOOR = [11, 15, 20]; // Subtle dark slate floor (#0b0f14) under backlit RGB
+    const PAPER_BASE = [242, 239, 232];   // Warm cream paper (#f2efe8)
+    const PAPER_SHADE = [196, 187, 171];  // Warm newsprint shadow tint
+    const LINE_HEIGHT_RATIO = 1.04;
+    const EMA_ALPHA = 0.10;
+
+    // 256-entry foreground luminance lift LUT to break TrueColor L^2 double-attenuation.
+    const FG_LIFT_LUT = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) {
+        FG_LIFT_LUT[i] = Math.min(255, Math.round(i * 1.22 + 44));
+    }
+
+    // 5-bit quantized RGB -> CSS color string cache (cuts ctx.fillStyle string churn by ~40-70%).
+    const colorStringCache = new Map();
+    function getQuantizedRgbString(r, g, b) {
+        const rq = r & 0xF8;
+        const gq = g & 0xF8;
+        const bq = b & 0xF8;
+        const key = (rq << 16) | (gq << 8) | bq;
+        let cached = colorStringCache.get(key);
+        if (cached === undefined) {
+            cached = `rgb(${rq},${gq},${bq})`;
+            if (colorStringCache.size > 4096) {
+                colorStringCache.clear();
+            }
+            colorStringCache.set(key, cached);
+        }
+        return cached;
+    }
+
+    const MONO_THEME_HUES = {
+        phosphorgreen: { base: [6, 15, 10], tint: [46, 224, 96], ambientMax: [22, 68, 38] },
+        ambercrt: { base: [16, 11, 5], tint: [235, 162, 24], ambientMax: [68, 44, 14] },
+        classicwhite: { base: [12, 16, 22], tint: [195, 210, 226], ambientMax: [48, 58, 72] },
+        lightpaper: { base: PAPER_BASE, tint: PAPER_SHADE, ambientMax: [231, 225, 213] }
+    };
 
     let cachedCharWidthRatio = null;
     let shortcutDotNetRef = null;
     let shortcutHandler = null;
     let lastMonoRender = null;
     let resizeBound = false;
+
+    // Reusable tiny offscreen canvas for O(1) GPU-scaled TrueColor Backlight / Cell Tint.
+    let offscreenCanvas = null;
+    let offscreenCtx = null;
+    let offscreenImageData = null;
+
+    // Cached ramp -> normalized intensity [0..1] map for zero-allocation Mono underlay rendering.
+    let cachedRampKey = '';
+    let cachedRampMap = null;
+
+    // Cached ResizeObserver bounds per viewport container (avoids per-frame forced layout reflow).
+    const boundsCache = new WeakMap();
+    const observedContainers = new WeakSet();
+    let sharedResizeObserver = null;
+
+    // Temporal EMA state for flicker-free Adaptive Ambient background transitions.
+    let emaRgb = null;
+    let emaMono = null;
 
     function getCharWidthRatio() {
         if (cachedCharWidthRatio !== null) {
@@ -19,7 +73,7 @@
             const canvas = document.createElement('canvas');
             const ctx = canvas.getContext('2d');
             if (ctx) {
-                ctx.font = `100px ${MONO_FONT_STACK}`;
+                ctx.font = `${FONT_WEIGHT} 100px ${MONO_FONT_STACK}`;
                 const sample = 'MMMMMMMMMM';
                 const measured = ctx.measureText(sample).width / sample.length;
                 if (measured > 20 && measured < 90) {
@@ -34,16 +88,46 @@
         return cachedCharWidthRatio;
     }
 
-    function getContainerBounds(element) {
-        const container = element.parentElement || element;
+    function measureContainerBounds(container) {
         const rect = container.getBoundingClientRect();
         const style = window.getComputedStyle(container);
         const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
         const padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
-        return {
+        const bounds = {
             width: Math.max(240, rect.width - padX - 4),
             height: Math.max(140, rect.height - padY - 4)
         };
+        boundsCache.set(container, bounds);
+        return bounds;
+    }
+
+    function ensureBoundsObserver(container) {
+        if (!container || observedContainers.has(container) || typeof ResizeObserver === 'undefined') {
+            return;
+        }
+        if (!sharedResizeObserver) {
+            sharedResizeObserver = new ResizeObserver((entries) => {
+                for (const entry of entries) {
+                    measureContainerBounds(entry.target);
+                }
+                if (lastMonoRender && lastMonoRender.el && lastMonoRender.el.isConnected) {
+                    lastMonoRender.el.dataset.asciiSizing = '';
+                    applyMonoSizing(lastMonoRender.el, lastMonoRender.viewport, lastMonoRender.cols, lastMonoRender.rows);
+                }
+            });
+        }
+        observedContainers.add(container);
+        sharedResizeObserver.observe(container);
+    }
+
+    function getContainerBounds(element, viewportScreen) {
+        const container = viewportScreen || element.parentElement || element;
+        ensureBoundsObserver(container);
+        const cached = boundsCache.get(container);
+        if (cached && cached.width > 0 && cached.height > 0) {
+            return cached;
+        }
+        return measureContainerBounds(container);
     }
 
     function computeOptimalFontSize(bounds, cols, rows) {
@@ -58,14 +142,15 @@
         return Math.max(4, Math.floor(raw * 4) / 4);
     }
 
-    function applyMonoSizing(preElement, cols, rows) {
+    function applyMonoSizing(preElement, viewportScreen, cols, rows) {
         if (!preElement) return;
-        const bounds = getContainerBounds(preElement);
+        const bounds = getContainerBounds(preElement, viewportScreen);
         const fontSize = computeOptimalFontSize(bounds, cols, rows);
-        const key = `${fontSize}:${LINE_HEIGHT_RATIO}`;
+        const key = `${fontSize}:${LINE_HEIGHT_RATIO}:${FONT_WEIGHT}`;
         if (preElement.dataset.asciiSizing !== key) {
             preElement.style.fontSize = `${fontSize}px`;
             preElement.style.lineHeight = `${LINE_HEIGHT_RATIO}`;
+            preElement.style.fontWeight = FONT_WEIGHT;
             preElement.dataset.asciiSizing = key;
         }
     }
@@ -75,22 +160,179 @@
         resizeBound = true;
         window.addEventListener('resize', () => {
             if (lastMonoRender && lastMonoRender.el && lastMonoRender.el.isConnected) {
+                if (lastMonoRender.viewport) {
+                    measureContainerBounds(lastMonoRender.viewport);
+                }
                 lastMonoRender.el.dataset.asciiSizing = '';
-                applyMonoSizing(lastMonoRender.el, lastMonoRender.cols, lastMonoRender.rows);
+                applyMonoSizing(lastMonoRender.el, lastMonoRender.viewport, lastMonoRender.cols, lastMonoRender.rows);
             }
         }, { passive: true });
     }
 
-    function renderMono(preElement, text, cols, rows) {
+    function getRampIntensityMap(rampChars) {
+        const safeRamp = rampChars && rampChars.length > 1 ? rampChars : ' .:-=+*#%@';
+        if (cachedRampKey === safeRamp && cachedRampMap) {
+            return cachedRampMap;
+        }
+        const map = new Map();
+        const maxIdx = safeRamp.length - 1;
+        for (let i = 0; i < safeRamp.length; i++) {
+            map.set(safeRamp.charCodeAt(i), i / maxIdx);
+        }
+        cachedRampKey = safeRamp;
+        cachedRampMap = map;
+        return map;
+    }
+
+    function setAmbientBackdrop(viewportScreen, cssColor) {
+        if (!viewportScreen) return;
+        if (cssColor) {
+            viewportScreen.style.setProperty('--viewport-ambient-bg', cssColor);
+        } else {
+            viewportScreen.style.removeProperty('--viewport-ambient-bg');
+        }
+    }
+
+    function ensureOffscreen(cols, rows) {
+        if (!offscreenCanvas) {
+            offscreenCanvas = document.createElement('canvas');
+        }
+        if (offscreenCanvas.width !== cols || offscreenCanvas.height !== rows || !offscreenImageData) {
+            offscreenCanvas.width = cols;
+            offscreenCanvas.height = rows;
+            offscreenCtx = offscreenCanvas.getContext('2d', { alpha: false });
+            offscreenImageData = offscreenCtx ? offscreenCtx.createImageData(cols, rows) : null;
+        }
+        return { canvas: offscreenCanvas, ctx: offscreenCtx, imageData: offscreenImageData };
+    }
+
+    function renderMono(
+        preElement,
+        underlayCanvas,
+        viewportScreen,
+        text,
+        cols,
+        rows,
+        themeName,
+        rampChars,
+        backgroundMode,
+        backlightStrength
+    ) {
         if (!preElement) return;
         ensureResizeListener();
 
-        const safeCols = cols || 120;
-        const safeRows = rows || 30;
-        lastMonoRender = { el: preElement, cols: safeCols, rows: safeRows };
+        const safeCols = Math.max(1, cols || 120);
+        const safeRows = Math.max(1, rows || 30);
+        const mode = (backgroundMode || 'backlight').toLowerCase();
+        const themeKey = (themeName || 'phosphorgreen').toLowerCase();
+        const mix = Math.max(0, Math.min(1, (backlightStrength ?? 45) / 100));
+        const palette = MONO_THEME_HUES[themeKey] || MONO_THEME_HUES.phosphorgreen;
+        const isLightPaper = themeKey === 'lightpaper';
 
-        applyMonoSizing(preElement, safeCols, safeRows);
+        lastMonoRender = { el: preElement, viewport: viewportScreen, cols: safeCols, rows: safeRows };
+
+        applyMonoSizing(preElement, viewportScreen, safeCols, safeRows);
         preElement.textContent = text || '';
+
+        if (!underlayCanvas) {
+            setAmbientBackdrop(viewportScreen, null);
+            return;
+        }
+
+        if (mode === 'terminal' || mix <= 0.001 || !text) {
+            underlayCanvas.classList.add('is-hidden');
+            setAmbientBackdrop(viewportScreen, null);
+            return;
+        }
+
+        const rampMap = getRampIntensityMap(rampChars);
+
+        if (mode === 'ambient') {
+            underlayCanvas.classList.add('is-hidden');
+
+            let sum = 0;
+            let count = 0;
+            for (let i = 0; i < text.length; i++) {
+                const code = text.charCodeAt(i);
+                if (code === 10) continue;
+                const intensity = rampMap.get(code) ?? 0;
+                sum += isLightPaper ? (1 - intensity) : intensity;
+                count++;
+            }
+            const mean = count > 0 ? sum / count : 0;
+            emaMono = emaMono === null ? mean : (EMA_ALPHA * mean + (1 - EMA_ALPHA) * emaMono);
+            const t = Math.max(0, Math.min(1, emaMono * mix * 1.15));
+            const r = Math.round(palette.base[0] + (palette.ambientMax[0] - palette.base[0]) * t);
+            const g = Math.round(palette.base[1] + (palette.ambientMax[1] - palette.base[1]) * t);
+            const b = Math.round(palette.base[2] + (palette.ambientMax[2] - palette.base[2]) * t);
+            setAmbientBackdrop(viewportScreen, `rgb(${r},${g},${b})`);
+            return;
+        }
+
+        // Backlight (smooth phosphor bloom / soft paper shading) or Cell Tint (crisp ANSI blocks).
+        setAmbientBackdrop(viewportScreen, null);
+        underlayCanvas.classList.remove('is-hidden');
+        underlayCanvas.classList.toggle('is-pixelated', mode === 'celltint');
+
+        if (underlayCanvas.width !== safeCols || underlayCanvas.height !== safeRows) {
+            underlayCanvas.width = safeCols;
+            underlayCanvas.height = safeRows;
+        }
+
+        const uCtx = underlayCanvas.getContext('2d', { alpha: false });
+        if (!uCtx) return;
+
+        const imgData = uCtx.createImageData(safeCols, safeRows);
+        const data = imgData.data;
+        const baseR = palette.base[0];
+        const baseG = palette.base[1];
+        const baseB = palette.base[2];
+        const tintR = palette.tint[0];
+        const tintG = palette.tint[1];
+        const tintB = palette.tint[2];
+        const scale = isLightPaper ? (mix * 0.55) : (mix * 0.52);
+
+        let row = 0;
+        let col = 0;
+        for (let i = 0; i < text.length && row < safeRows; i++) {
+            const code = text.charCodeAt(i);
+            if (code === 10) {
+                // Pad any remaining cells on this row with base color.
+                while (col < safeCols) {
+                    const p = (row * safeCols + col) * 4;
+                    data[p] = baseR;
+                    data[p + 1] = baseG;
+                    data[p + 2] = baseB;
+                    data[p + 3] = 255;
+                    col++;
+                }
+                row++;
+                col = 0;
+                continue;
+            }
+            if (col < safeCols) {
+                const intensity = rampMap.get(code) ?? 0;
+                const w = intensity * scale;
+                const p = (row * safeCols + col) * 4;
+                data[p] = Math.round(baseR + (tintR - baseR) * w);
+                data[p + 1] = Math.round(baseG + (tintG - baseG) * w);
+                data[p + 2] = Math.round(baseB + (tintB - baseB) * w);
+                data[p + 3] = 255;
+                col++;
+            }
+        }
+        // Fill any trailing pixels cleanly.
+        for (let rIdx = row; rIdx < safeRows; rIdx++) {
+            for (let cIdx = (rIdx === row ? col : 0); cIdx < safeCols; cIdx++) {
+                const p = (rIdx * safeCols + cIdx) * 4;
+                data[p] = baseR;
+                data[p + 1] = baseG;
+                data[p + 2] = baseB;
+                data[p + 3] = 255;
+            }
+        }
+
+        uCtx.putImageData(imgData, 0, 0);
     }
 
     function normalizeRgbBytes(rgbBytes) {
@@ -103,7 +345,6 @@
             return Uint8Array.from(rgbBytes);
         }
         if (typeof rgbBytes === 'string' && rgbBytes.length > 0) {
-            // Fallback if ever serialized as base64 string.
             try {
                 const bin = atob(rgbBytes);
                 const out = new Uint8Array(bin.length);
@@ -118,12 +359,24 @@
         return null;
     }
 
-    function renderColor(canvasElement, text, rgbBytes, cols, rows) {
+    function renderColor(
+        canvasElement,
+        viewportScreen,
+        text,
+        rgbBytes,
+        cols,
+        rows,
+        backgroundMode,
+        backlightStrength
+    ) {
         if (!canvasElement || !text) return;
 
         const safeCols = Math.max(1, cols || 120);
         const safeRows = Math.max(1, rows || 30);
-        const bounds = getContainerBounds(canvasElement);
+        const mode = (backgroundMode || 'backlight').toLowerCase();
+        const mix = Math.max(0, Math.min(1, (backlightStrength ?? 45) / 100));
+
+        const bounds = getContainerBounds(canvasElement, viewportScreen);
         const charWidthRatio = getCharWidthRatio();
         const fontSize = computeOptimalFontSize(bounds, safeCols, safeRows);
 
@@ -146,16 +399,76 @@
         if (!ctx) return;
 
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.fillStyle = BG_COLOR;
-        ctx.fillRect(0, 0, cssWidth, cssHeight);
-
-        ctx.font = `${fontSize}px ${MONO_FONT_STACK}`;
-        ctx.textBaseline = 'top';
 
         const bytes = normalizeRgbBytes(rgbBytes);
-        const hasRgb = bytes !== null && bytes.length >= safeCols * safeRows * 3;
+        const pixelCount = safeCols * safeRows;
+        const hasRgb = bytes !== null && bytes.length >= pixelCount * 3;
+
+        // 1. Background pass: offscreen ImageData blit (Backlight / CellTint), EMA scene hue (Ambient), or classic dark (Terminal).
+        if (hasRgb && (mode === 'backlight' || mode === 'celltint') && mix > 0.001) {
+            setAmbientBackdrop(viewportScreen, null);
+            const { canvas: offCanvas, ctx: offCtx, imageData } = ensureOffscreen(safeCols, safeRows);
+            if (offCtx && imageData) {
+                const dst = imageData.data;
+                const floorR = BACKLIGHT_FLOOR[0];
+                const floorG = BACKLIGHT_FLOOR[1];
+                const floorB = BACKLIGHT_FLOOR[2];
+                // Cap effective bg lightness slightly at moderate mix so lifted glyphs always pop cleanly.
+                const bgScale = mix * 0.85;
+                for (let i = 0, s = 0, d = 0; i < pixelCount; i++, s += 3, d += 4) {
+                    dst[d] = Math.round(floorR + (bytes[s] - floorR) * bgScale);
+                    dst[d + 1] = Math.round(floorG + (bytes[s + 1] - floorG) * bgScale);
+                    dst[d + 2] = Math.round(floorB + (bytes[s + 2] - floorB) * bgScale);
+                    dst[d + 3] = 255;
+                }
+                offCtx.putImageData(imageData, 0, 0);
+                ctx.imageSmoothingEnabled = mode === 'backlight';
+                ctx.drawImage(offCanvas, 0, 0, cssWidth, cssHeight);
+            } else {
+                ctx.fillStyle = TERMINAL_BG;
+                ctx.fillRect(0, 0, cssWidth, cssHeight);
+            }
+        } else if (hasRgb && mode === 'ambient' && mix > 0.001) {
+            let sumR = 0;
+            let sumG = 0;
+            let sumB = 0;
+            for (let i = 0, s = 0; i < pixelCount; i++, s += 3) {
+                sumR += bytes[s];
+                sumG += bytes[s + 1];
+                sumB += bytes[s + 2];
+            }
+            const avgR = sumR / pixelCount;
+            const avgG = sumG / pixelCount;
+            const avgB = sumB / pixelCount;
+            if (emaRgb === null) {
+                emaRgb = [avgR, avgG, avgB];
+            } else {
+                emaRgb[0] = EMA_ALPHA * avgR + (1 - EMA_ALPHA) * emaRgb[0];
+                emaRgb[1] = EMA_ALPHA * avgG + (1 - EMA_ALPHA) * emaRgb[1];
+                emaRgb[2] = EMA_ALPHA * avgB + (1 - EMA_ALPHA) * emaRgb[2];
+            }
+            // Scale smoothed scene hue into a pleasant 12%–36% ambient backdrop range.
+            const ambientScale = 0.22 + mix * 0.30;
+            const ar = Math.min(96, Math.max(12, Math.round(emaRgb[0] * ambientScale)));
+            const ag = Math.min(96, Math.max(14, Math.round(emaRgb[1] * ambientScale)));
+            const ab = Math.min(96, Math.max(18, Math.round(emaRgb[2] * ambientScale)));
+            const ambientCss = `rgb(${ar},${ag},${ab})`;
+            ctx.fillStyle = ambientCss;
+            ctx.fillRect(0, 0, cssWidth, cssHeight);
+            setAmbientBackdrop(viewportScreen, ambientCss);
+        } else {
+            setAmbientBackdrop(viewportScreen, null);
+            ctx.fillStyle = TERMINAL_BG;
+            ctx.fillRect(0, 0, cssWidth, cssHeight);
+        }
+
+        // 2. Foreground ASCII glyphs with perceptual FG lift & highlight polarity guard.
+        ctx.font = `${FONT_WEIGHT} ${fontSize}px ${MONO_FONT_STACK}`;
+        ctx.textBaseline = 'top';
+
         const lines = text.split('\n');
         const rowLimit = Math.min(safeRows, lines.length);
+        const enableHighlightGuard = (mode === 'backlight' || mode === 'celltint') && mix > 0.65;
 
         let lastFill = '';
         if (!hasRgb) {
@@ -175,7 +488,22 @@
 
                 if (hasRgb) {
                     const idx = (rowBase + c) * 3;
-                    const fill = `rgb(${bytes[idx]},${bytes[idx + 1]},${bytes[idx + 2]})`;
+                    const rawR = bytes[idx];
+                    const rawG = bytes[idx + 1];
+                    const rawB = bytes[idx + 2];
+
+                    let fill;
+                    if (enableHighlightGuard && (0.2126 * rawR + 0.7152 * rawG + 0.0722 * rawB) > 204) {
+                        // Etched dark ink over very bright backlit skies/clouds so glyphs stay legible.
+                        fill = getQuantizedRgbString(rawR >> 2, rawG >> 2, rawB >> 2);
+                    } else {
+                        fill = getQuantizedRgbString(
+                            FG_LIFT_LUT[rawR],
+                            FG_LIFT_LUT[rawG],
+                            FG_LIFT_LUT[rawB]
+                        );
+                    }
+
                     if (fill !== lastFill) {
                         ctx.fillStyle = fill;
                         lastFill = fill;
@@ -187,17 +515,29 @@
         }
     }
 
-    function clear(preElement, canvasElement) {
+    function clear(preElement, underlayCanvas, canvasElement, viewportScreen) {
         lastMonoRender = null;
+        emaRgb = null;
+        emaMono = null;
+        setAmbientBackdrop(viewportScreen, null);
+
         if (preElement) {
             preElement.textContent = '';
             preElement.dataset.asciiSizing = '';
+        }
+        if (underlayCanvas) {
+            underlayCanvas.classList.add('is-hidden');
+            const uCtx = underlayCanvas.getContext('2d', { alpha: false });
+            if (uCtx) {
+                uCtx.fillStyle = TERMINAL_BG;
+                uCtx.fillRect(0, 0, underlayCanvas.width, underlayCanvas.height);
+            }
         }
         if (canvasElement) {
             const ctx = canvasElement.getContext('2d', { alpha: false });
             if (ctx) {
                 ctx.setTransform(1, 0, 0, 1, 0, 0);
-                ctx.fillStyle = BG_COLOR;
+                ctx.fillStyle = TERMINAL_BG;
                 ctx.fillRect(0, 0, canvasElement.width, canvasElement.height);
             }
         }

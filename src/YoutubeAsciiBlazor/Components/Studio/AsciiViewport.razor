@@ -1,13 +1,18 @@
 <section @ref="_viewportContainer" class="viewport-frame" aria-label="Live ASCII Monitor">
-    <div class="viewport-screen @GetThemeClass()">
+    <div @ref="_viewportScreen" class="viewport-screen @GetThemeClass()">
         <div class="viewport-badge @GetBadgeClass()" aria-live="polite">
             <span class="badge-dot" aria-hidden="true"></span>
             <span>@GetBadgeText()</span>
         </div>
 
-        <pre @ref="_preElement"
-             class="ascii-pre @(Options.TrueColor ? "is-hidden" : "")"
-             aria-label="Monochrome ASCII video output"></pre>
+        <div class="mono-stage @(Options.TrueColor ? "is-hidden" : "")">
+            <canvas @ref="_underlayCanvasElement"
+                    class="ascii-underlay is-hidden"
+                    aria-hidden="true"></canvas>
+            <pre @ref="_preElement"
+                 class="ascii-pre"
+                 aria-label="Monochrome ASCII video output"></pre>
+        </div>
 
         <canvas @ref="_canvasElement"
                 class="ascii-canvas @(!Options.TrueColor ? "is-hidden" : "")"
@@ -73,11 +78,15 @@
 """;
 
     private ElementReference _viewportContainer;
+    private ElementReference _viewportScreen;
     private ElementReference _preElement;
+    private ElementReference _underlayCanvasElement;
     private ElementReference _canvasElement;
 
     public ElementReference ViewportContainer => _viewportContainer;
+    public ElementReference ViewportScreen => _viewportScreen;
     public ElementReference PreElement => _preElement;
+    public ElementReference UnderlayCanvasElement => _underlayCanvasElement;
     public ElementReference CanvasElement => _canvasElement;
 
     [Parameter] public StreamTelemetry Telemetry { get; set; } = StreamTelemetry.Initial();
@@ -90,6 +99,7 @@
         ColorTheme.PhosphorGreen => "theme-phosphor",
         ColorTheme.AmberCrt => "theme-amber",
         ColorTheme.ClassicWhite => "theme-white",
+        ColorTheme.LightPaper => "theme-paper",
         ColorTheme.TrueColorRgb => "theme-rgb",
         _ => "theme-phosphor"
     };

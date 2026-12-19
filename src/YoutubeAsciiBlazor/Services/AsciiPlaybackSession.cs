@@ -319,6 +319,8 @@ public sealed class AsciiPlaybackSession : IAsciiPlaybackSession
         bool visualChanged =
             normalized.CharacterSet != previous.CharacterSet ||
             normalized.Theme != previous.Theme ||
+            normalized.BackgroundMode != previous.BackgroundMode ||
+            normalized.BacklightStrength != previous.BacklightStrength ||
             normalized.Invert != previous.Invert ||
             Math.Abs(normalized.Contrast - previous.Contrast) > 1e-6 ||
             normalized.EnableScanlines != previous.EnableScanlines;

@@ -11,7 +11,7 @@ A real-time **.NET Aspire** + **Blazor Server** studio that streams YouTube vide
   - Paste any direct HTTP/HTTPS video stream URL.
   - One-click built-in `ffmpeg` `lavfi` demos (`SMPTE Motion Test`, `Mandelbrot Zoom`, `Game of Life`, `RGB Color Waves`) that work offline with zero setup.
 - **5 Character Ramps**: `Standard` (` .:-=+*#%@`), `Detailed` (70-character classic ramp), `Blocks` (` ░▒▓█`), `Matrix` (` .:01`), and `Minimal` (` .+*#`).
-- **4 CRT & Color Themes**: `Phosphor Green`, `Amber CRT`, `Classic White`, and `True Color RGB` (`<canvas>`), plus optional CRT scanlines, live contrast slider (`0.5–2.5`), invert toggle, column width (`40–200`), and target FPS (`5–30`).
+- **5 Themes & 4 Background Modes**: `Phosphor Green`, `Amber CRT`, `Classic White`, `Light Paper` (dark ink on warm cream), and `True Color RGB` (`<canvas>`), plus live **Background Mode** switching (`Backlight` smooth glow, `Cell Tint` ANSI blocks, `Ambient` EMA scene hue, or `Terminal` dark), tunable `Backlight` strength (`0–100%`), perceptual gamma/chroma lift, opt-in CRT scanlines, live contrast (`0.5–2.5`), invert, column width (`40–200`), and target FPS (`5–30`).
 - **Live Telemetry HUD & Export**: Real-time Actual vs Target FPS, grid resolution, conversion latency (ms), frames rendered/dropped, seek bar (for VODs with duration), copy-frame to clipboard, and `.txt` frame download.
 - **Zero-Leak Process Lifecycle**: Pausing stops `ffmpeg` immediately (0% CPU) while preserving position; disconnecting or stopping guarantees process-tree termination.
 
