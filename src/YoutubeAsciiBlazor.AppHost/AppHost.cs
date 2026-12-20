@@ -3,8 +3,7 @@ var builder = DistributedApplication.CreateBuilder(args);
 var mediaWorker = builder.AddDockerfile("mediaworker", "..", "YoutubeAsciiBlazor.MediaWorker/Dockerfile")
     .WithHttpEndpoint(targetPort: 8080, env: "ASPNETCORE_HTTP_PORTS")
     .WithHttpHealthCheck("/health")
-    .WithOtlpExporter()
-    .WithLifetime(ContainerLifetime.Persistent);
+    .WithOtlpExporter();
 
 builder.AddProject<Projects.YoutubeAsciiBlazor>("webfrontend")
     .WithExternalHttpEndpoints()

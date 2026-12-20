@@ -7,7 +7,11 @@ namespace YoutubeAsciiBlazor.ViewModels;
 /// View model for the centerpiece ASCII monitor viewport exposing theme classes, status badge presentation,
 /// overlay visibility flags, and retry command dispatch.
 /// </summary>
-public sealed class ViewportViewModel : ViewModelBase
+/// <remarks>
+/// Initializes a new instance of <see cref="ViewportViewModel"/>.
+/// </remarks>
+/// <param name="retryAsync">Optional command delegate invoked when the user clicks Retry on an error banner.</param>
+public sealed class ViewportViewModel(Func<Task>? retryAsync = null) : ViewModelBase
 {
     /// <summary>
     /// ASCII banner art displayed when the viewport is in standby mode.
@@ -21,20 +25,11 @@ public sealed class ViewportViewModel : ViewModelBase
    \_| |_/\____/  \____/\___/ \___/   \____/  \_/  \___/|___/  \___/ \___/
 """;
 
-    private readonly Func<Task>? _retryAsync;
+    private readonly Func<Task>? _retryAsync = retryAsync;
 
     private StreamTelemetry _telemetry = StreamTelemetry.Initial();
     private AsciiRenderOptions _options = new();
     private bool _hasFrame;
-
-    /// <summary>
-    /// Initializes a new instance of <see cref="ViewportViewModel"/>.
-    /// </summary>
-    /// <param name="retryAsync">Optional command delegate invoked when the user clicks Retry on an error banner.</param>
-    public ViewportViewModel(Func<Task>? retryAsync = null)
-    {
-        _retryAsync = retryAsync;
-    }
 
     /// <summary>Gets the ASCII art banner shown in the standby overlay.</summary>
     public string SplashArt => DefaultSplashArt;

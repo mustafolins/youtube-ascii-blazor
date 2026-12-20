@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using YoutubeAsciiBlazor.Models;
 
 namespace YoutubeAsciiBlazor.Services;
@@ -12,18 +13,20 @@ namespace YoutubeAsciiBlazor.Services;
 /// Spawns <c>ffmpeg</c> subprocesses to decode video sources into real-time paced raw RGB24 frames
 /// using pooled buffers and guaranteed process-tree cleanup on cancellation.
 /// </summary>
-public sealed class FfmpegFrameStream : IFfmpegFrameStream
+/// <remarks>
+/// Initializes a new <see cref="FfmpegFrameStream"/> instance.
+/// </remarks>
+/// <param name="logger">Optional logger for FFmpeg diagnostics and stderr output.</param>
+/// <param name="options">Optional FFmpeg configuration controlling hardware-accelerated decoding.</param>
+public sealed class FfmpegFrameStream(
+    ILogger<FfmpegFrameStream>? logger = null,
+    IOptions<FfmpegOptions>? options = null) : IFfmpegFrameStream
 {
-    private readonly ILogger<FfmpegFrameStream>? _logger;
-
-    /// <summary>
-    /// Initializes a new <see cref="FfmpegFrameStream"/> instance.
-    /// </summary>
-    /// <param name="logger">Optional logger for FFmpeg diagnostics and stderr output.</param>
-    public FfmpegFrameStream(ILogger<FfmpegFrameStream>? logger = null)
-    {
-        _logger = logger;
-    }
+    private readonly ILogger<FfmpegFrameStream>? _logger = logger;
+    private readonly FfmpegHardwareAcceleration _configuredHwAccel =
+        options?.Value.HardwareAcceleration ?? FfmpegHardwareAcceleration.None;
+    private readonly SemaphoreSlim _hwAccelProbeLock = new(1, 1);
+    private int _detectedHwAccel = -1;
 
     /// <inheritdoc />
     public async Task<bool> IsFfmpegAvailableAsync(CancellationToken cancellationToken = default)
@@ -87,117 +90,158 @@ public sealed class FfmpegFrameStream : IFfmpegFrameStream
         int frameByteCount = columns * rows * 3;
         TimeSpan safeOffset = startOffset > TimeSpan.Zero ? startOffset : TimeSpan.Zero;
 
-        ProcessStartInfo psi = BuildProcessStartInfo(video, columns, rows, safeFps, safeOffset);
+        FfmpegHardwareAcceleration activeHwAccel = await ResolveHardwareAccelerationAsync(video.IsSyntheticDemo, cancellationToken)
+            .ConfigureAwait(false);
 
-        Process? process = null;
-        Task<string>? stderrTask = null;
-        CancellationTokenRegistration cancelReg = default;
-
-        try
+        while (true)
         {
-            process = Process.Start(psi)
-                ?? throw new InvalidOperationException("Failed to launch ffmpeg process.");
+            ProcessStartInfo psi = BuildProcessStartInfo(video, columns, rows, safeFps, safeOffset, activeHwAccel);
 
-            stderrTask = ReadStderrAsync(process.StandardError);
-            cancelReg = cancellationToken.Register(static state => KillProcessSafely((Process)state!), process);
+            Process? process = null;
+            Task<string>? stderrTask = null;
+            CancellationTokenRegistration cancelReg = default;
+            bool retryWithSoftware = false;
 
-            Stream stdout = process.StandardOutput.BaseStream;
-            long frameIndex = 0;
-            TimeSpan frameInterval = TimeSpan.FromSeconds(1.0 / safeFps);
-
-            while (!cancellationToken.IsCancellationRequested)
+            try
             {
-                byte[] buffer = ArrayPool<byte>.Shared.Rent(frameByteCount);
-                bool ownershipTransferred = false;
+                process = Process.Start(psi)
+                    ?? throw new InvalidOperationException("Failed to launch ffmpeg process.");
 
-                try
+                stderrTask = ReadStderrAsync(process.StandardError);
+                cancelReg = cancellationToken.Register(static state => KillProcessSafely((Process)state!), process);
+
+                Stream stdout = process.StandardOutput.BaseStream;
+                long frameIndex = 0;
+                TimeSpan frameInterval = TimeSpan.FromSeconds(1.0 / safeFps);
+
+                while (!cancellationToken.IsCancellationRequested)
                 {
-                    bool readOk = await ReadFrameExactAsync(stdout, buffer.AsMemory(0, frameByteCount), cancellationToken)
-                        .ConfigureAwait(false);
+                    byte[] buffer = ArrayPool<byte>.Shared.Rent(frameByteCount);
+                    bool ownershipTransferred = false;
 
-                    if (!readOk)
+                    try
                     {
-                        break;
+                        bool readOk = await ReadFrameExactAsync(stdout, buffer.AsMemory(0, frameByteCount), cancellationToken)
+                            .ConfigureAwait(false);
+
+                        if (!readOk)
+                        {
+                            break;
+                        }
+
+                        TimeSpan timestamp = safeOffset + TimeSpan.FromTicks(frameIndex * frameInterval.Ticks);
+                        frameIndex++;
+
+                        var frame = new RawVideoFrame(
+                            buffer: buffer,
+                            length: frameByteCount,
+                            columns: columns,
+                            rows: rows,
+                            timestamp: timestamp,
+                            returnAction: static b => ArrayPool<byte>.Shared.Return(b));
+
+                        ownershipTransferred = true;
+                        yield return frame;
+                    }
+                    finally
+                    {
+                        if (!ownershipTransferred)
+                        {
+                            ArrayPool<byte>.Shared.Return(buffer);
+                        }
+                    }
+                }
+
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    using var exitCts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                    try
+                    {
+                        await process.WaitForExitAsync(exitCts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Will be killed in finally
                     }
 
-                    TimeSpan timestamp = safeOffset + TimeSpan.FromTicks(frameIndex * frameInterval.Ticks);
-                    frameIndex++;
+                    string stderr = stderrTask is not null ? await AwaitStderrSafelyAsync(stderrTask).ConfigureAwait(false) : string.Empty;
 
-                    var frame = new RawVideoFrame(
-                        buffer: buffer,
-                        length: frameByteCount,
-                        columns: columns,
-                        rows: rows,
-                        timestamp: timestamp,
-                        returnAction: static b => ArrayPool<byte>.Shared.Return(b));
-
-                    ownershipTransferred = true;
-                    yield return frame;
-                }
-                finally
-                {
-                    if (!ownershipTransferred)
+                    if (frameIndex == 0 && process.HasExited && process.ExitCode != 0)
                     {
-                        ArrayPool<byte>.Shared.Return(buffer);
+                        string detail = string.IsNullOrWhiteSpace(stderr)
+                            ? $"ffmpeg exited with code {process.ExitCode}."
+                            : stderr.Trim();
+
+                        if (activeHwAccel != FfmpegHardwareAcceleration.None)
+                        {
+                            _logger?.LogWarning(
+                                "FFmpeg hardware-accelerated decoding ({HwAccel}) failed before emitting any frames (exit code {ExitCode}): {Detail}. Falling back to software decoding.",
+                                activeHwAccel,
+                                process.ExitCode,
+                                detail);
+                            retryWithSoftware = true;
+                        }
+                        else
+                        {
+                            throw new InvalidOperationException($"FFmpeg failed to decode video stream: {detail}");
+                        }
                     }
                 }
             }
-
-            if (!cancellationToken.IsCancellationRequested)
+            finally
             {
-                using var exitCts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                try
-                {
-                    await process.WaitForExitAsync(exitCts.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    // Will be killed in finally
-                }
+                await cancelReg.DisposeAsync().ConfigureAwait(false);
+                KillAndDisposeProcess(process);
 
-                string stderr = stderrTask is not null ? await AwaitStderrSafelyAsync(stderrTask).ConfigureAwait(false) : string.Empty;
-
-                if (frameIndex == 0 && process.HasExited && process.ExitCode != 0)
+                if (stderrTask is not null)
                 {
-                    string detail = string.IsNullOrWhiteSpace(stderr)
-                        ? $"ffmpeg exited with code {process.ExitCode}."
-                        : stderr.Trim();
-                    throw new InvalidOperationException($"FFmpeg failed to decode video stream: {detail}");
+                    _ = await AwaitStderrSafelyAsync(stderrTask).ConfigureAwait(false);
                 }
             }
-        }
-        finally
-        {
-            await cancelReg.DisposeAsync().ConfigureAwait(false);
-            KillAndDisposeProcess(process);
 
-            if (stderrTask is not null)
+            if (retryWithSoftware)
             {
-                _ = await AwaitStderrSafelyAsync(stderrTask).ConfigureAwait(false);
+                activeHwAccel = FfmpegHardwareAcceleration.None;
+                continue;
             }
+
+            yield break;
         }
     }
 
-    private static ProcessStartInfo BuildProcessStartInfo(
+    /// <summary>
+    /// Builds the ordered FFmpeg CLI argument list for streaming scaled raw RGB24 video frames.
+    /// </summary>
+    /// <param name="video">Resolved video metadata and stream endpoint.</param>
+    /// <param name="columns">Target width in pixels (ASCII columns).</param>
+    /// <param name="rows">Target height in pixels (ASCII rows).</param>
+    /// <param name="targetFps">Target output frame rate.</param>
+    /// <param name="startOffset">Seek offset for non-synthetic streams.</param>
+    /// <param name="hwAccel">
+    /// Resolved hardware acceleration backend (<see cref="FfmpegHardwareAcceleration.Cuda"/> or
+    /// <see cref="FfmpegHardwareAcceleration.Vaapi"/>). Ignored for synthetic <c>lavfi</c> streams;
+    /// <see cref="FfmpegHardwareAcceleration.None"/> and unresolved <see cref="FfmpegHardwareAcceleration.Auto"/>
+    /// emit no <c>-hwaccel</c> flag.
+    /// </param>
+    /// <returns>The ordered list of arguments to pass to <c>ffmpeg</c>.</returns>
+    public static IReadOnlyList<string> BuildFrameArguments(
         VideoInfo video,
         int columns,
         int rows,
         int targetFps,
-        TimeSpan startOffset)
+        TimeSpan startOffset,
+        FfmpegHardwareAcceleration hwAccel = FfmpegHardwareAcceleration.None)
     {
-        var psi = new ProcessStartInfo("ffmpeg")
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
+        ArgumentNullException.ThrowIfNull(video);
 
-        psi.ArgumentList.Add("-hide_banner");
-        psi.ArgumentList.Add("-loglevel");
-        psi.ArgumentList.Add("error");
-        psi.ArgumentList.Add("-nostdin");
-        psi.ArgumentList.Add("-re");
+        var args = new List<string>(32)
+        {
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-re"
+        };
 
         if (video.IsSyntheticDemo)
         {
@@ -205,24 +249,35 @@ public sealed class FfmpegFrameStream : IFfmpegFrameStream
                 ? video.StreamUrl["lavfi:".Length..]
                 : video.StreamUrl;
 
-            psi.ArgumentList.Add("-f");
-            psi.ArgumentList.Add("lavfi");
-            psi.ArgumentList.Add("-i");
-            psi.ArgumentList.Add(lavfiSpec);
+            args.Add("-f");
+            args.Add("lavfi");
+            args.Add("-i");
+            args.Add(lavfiSpec);
         }
         else
         {
+            if (hwAccel == FfmpegHardwareAcceleration.Cuda)
+            {
+                args.Add("-hwaccel");
+                args.Add("cuda");
+            }
+            else if (hwAccel == FfmpegHardwareAcceleration.Vaapi)
+            {
+                args.Add("-hwaccel");
+                args.Add("vaapi");
+            }
+
             bool isHttp = video.StreamUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
                           video.StreamUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
 
             if (isHttp)
             {
-                psi.ArgumentList.Add("-reconnect");
-                psi.ArgumentList.Add("1");
-                psi.ArgumentList.Add("-reconnect_streamed");
-                psi.ArgumentList.Add("1");
-                psi.ArgumentList.Add("-reconnect_delay_max");
-                psi.ArgumentList.Add("2");
+                args.Add("-reconnect");
+                args.Add("1");
+                args.Add("-reconnect_streamed");
+                args.Add("1");
+                args.Add("-reconnect_delay_max");
+                args.Add("2");
             }
 
             if (video.HttpHeaders is { Count: > 0 })
@@ -238,33 +293,204 @@ public sealed class FfmpegFrameStream : IFfmpegFrameStream
 
                 if (sb.Length > 0)
                 {
-                    psi.ArgumentList.Add("-headers");
-                    psi.ArgumentList.Add(sb.ToString());
+                    args.Add("-headers");
+                    args.Add(sb.ToString());
                 }
             }
 
             if (startOffset > TimeSpan.Zero)
             {
-                psi.ArgumentList.Add("-ss");
-                psi.ArgumentList.Add(startOffset.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture));
+                args.Add("-ss");
+                args.Add(startOffset.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture));
             }
 
-            psi.ArgumentList.Add("-i");
-            psi.ArgumentList.Add(video.StreamUrl);
+            args.Add("-i");
+            args.Add(video.StreamUrl);
         }
 
-        psi.ArgumentList.Add("-an");
-        psi.ArgumentList.Add("-sn");
-        psi.ArgumentList.Add("-dn");
-        psi.ArgumentList.Add("-vf");
-        psi.ArgumentList.Add($"fps={targetFps},scale={columns}:{rows}:flags=bilinear");
-        psi.ArgumentList.Add("-pix_fmt");
-        psi.ArgumentList.Add("rgb24");
-        psi.ArgumentList.Add("-f");
-        psi.ArgumentList.Add("rawvideo");
-        psi.ArgumentList.Add("pipe:1");
+        args.Add("-an");
+        args.Add("-sn");
+        args.Add("-dn");
+        args.Add("-vf");
+        args.Add($"fps={targetFps},scale={columns}:{rows}:flags=bilinear");
+        args.Add("-pix_fmt");
+        args.Add("rgb24");
+        args.Add("-f");
+        args.Add("rawvideo");
+        args.Add("pipe:1");
+
+        return args;
+    }
+
+    /// <summary>
+    /// Parses the output of <c>ffmpeg -hide_banner -hwaccels</c> and selects the highest-priority
+    /// hardware decoder available on the host.
+    /// </summary>
+    /// <param name="hwaccelsOutput">Raw stdout text returned by <c>ffmpeg -hide_banner -hwaccels</c>.</param>
+    /// <param name="hasNvidiaDevice">Whether an NVIDIA GPU device is accessible on the host.</param>
+    /// <param name="hasVaapiDevice">Whether a VAAPI DRM render node is accessible on the host.</param>
+    /// <returns>
+    /// <see cref="FfmpegHardwareAcceleration.Cuda"/> if CUDA is supported and <paramref name="hasNvidiaDevice"/> is <see langword="true"/>;
+    /// otherwise <see cref="FfmpegHardwareAcceleration.Vaapi"/> if VAAPI is supported and <paramref name="hasVaapiDevice"/> is <see langword="true"/>;
+    /// otherwise <see cref="FfmpegHardwareAcceleration.None"/>.
+    /// </returns>
+    public static FfmpegHardwareAcceleration ParseBestHwAccel(
+        string? hwaccelsOutput,
+        bool hasNvidiaDevice,
+        bool hasVaapiDevice)
+    {
+        if (string.IsNullOrWhiteSpace(hwaccelsOutput))
+        {
+            return FfmpegHardwareAcceleration.None;
+        }
+
+        bool supportsCuda = false;
+        bool supportsVaapi = false;
+
+        foreach (string line in hwaccelsOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (line.Equals("cuda", StringComparison.OrdinalIgnoreCase))
+            {
+                supportsCuda = true;
+            }
+            else if (line.Equals("vaapi", StringComparison.OrdinalIgnoreCase))
+            {
+                supportsVaapi = true;
+            }
+        }
+
+        if (supportsCuda && hasNvidiaDevice)
+        {
+            return FfmpegHardwareAcceleration.Cuda;
+        }
+
+        if (supportsVaapi && hasVaapiDevice)
+        {
+            return FfmpegHardwareAcceleration.Vaapi;
+        }
+
+        return FfmpegHardwareAcceleration.None;
+    }
+
+    internal static ProcessStartInfo BuildProcessStartInfo(
+        VideoInfo video,
+        int columns,
+        int rows,
+        int targetFps,
+        TimeSpan startOffset,
+        FfmpegHardwareAcceleration hwAccel = FfmpegHardwareAcceleration.None)
+    {
+        var psi = new ProcessStartInfo("ffmpeg")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        foreach (string arg in BuildFrameArguments(video, columns, rows, targetFps, startOffset, hwAccel))
+        {
+            psi.ArgumentList.Add(arg);
+        }
 
         return psi;
+    }
+
+    private async Task<FfmpegHardwareAcceleration> ResolveHardwareAccelerationAsync(
+        bool isSyntheticDemo,
+        CancellationToken cancellationToken)
+    {
+        if (isSyntheticDemo)
+        {
+            return FfmpegHardwareAcceleration.None;
+        }
+
+        if (_configuredHwAccel != FfmpegHardwareAcceleration.Auto)
+        {
+            return _configuredHwAccel;
+        }
+
+        int cached = Volatile.Read(ref _detectedHwAccel);
+        if (cached >= 0)
+        {
+            return (FfmpegHardwareAcceleration)cached;
+        }
+
+        await _hwAccelProbeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            cached = Volatile.Read(ref _detectedHwAccel);
+            if (cached >= 0)
+            {
+                return (FfmpegHardwareAcceleration)cached;
+            }
+
+            FfmpegHardwareAcceleration detected = await ProbeBestHwAccelAsync(cancellationToken).ConfigureAwait(false);
+            Volatile.Write(ref _detectedHwAccel, (int)detected);
+            _logger?.LogInformation("FFmpeg hardware acceleration auto-detection selected {HwAccel}.", detected);
+            return detected;
+        }
+        finally
+        {
+            _hwAccelProbeLock.Release();
+        }
+    }
+
+    private async Task<FfmpegHardwareAcceleration> ProbeBestHwAccelAsync(CancellationToken cancellationToken)
+    {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(3));
+
+        var psi = new ProcessStartInfo("ffmpeg")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        psi.ArgumentList.Add("-hide_banner");
+        psi.ArgumentList.Add("-hwaccels");
+
+        Process? process = null;
+        try
+        {
+            process = Process.Start(psi);
+            if (process is null)
+            {
+                return FfmpegHardwareAcceleration.None;
+            }
+
+            Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+            Task<string> stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
+
+            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+            if (process.ExitCode != 0)
+            {
+                return FfmpegHardwareAcceleration.None;
+            }
+
+            string output = await stdoutTask.ConfigureAwait(false);
+            _ = await AwaitStderrSafelyAsync(stderrTask).ConfigureAwait(false);
+
+            bool hasNvidiaDevice = OperatingSystem.IsWindows() ||
+                                   (OperatingSystem.IsLinux() && File.Exists("/dev/nvidia0"));
+            bool hasVaapiDevice = OperatingSystem.IsLinux() && File.Exists("/dev/dri/renderD128");
+
+            return ParseBestHwAccel(output, hasNvidiaDevice, hasVaapiDevice);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogDebug(ex, "FFmpeg hardware acceleration probe failed; falling back to software decoding.");
+            return FfmpegHardwareAcceleration.None;
+        }
+        finally
+        {
+            KillAndDisposeProcess(process);
+        }
     }
 
     private static async Task<bool> ReadFrameExactAsync(

@@ -138,6 +138,119 @@ public class MediaWorkerTests
     }
 
     [Fact]
+    public void FfmpegWorkerOptions_DefaultValues_MatchExpectedSectionAndNoneMode()
+    {
+        var options = new FfmpegWorkerOptions();
+
+        Assert.Equal("Ffmpeg", FfmpegWorkerOptions.SectionName);
+        Assert.Equal("None", options.HardwareAcceleration);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("None")]
+    [InlineData("Auto")]
+    [InlineData("unknown")]
+    public void BuildFrameArguments_NoneOrUnresolvedHwAccel_EmitsNoHwAccelFlags(string? hwAccel)
+    {
+        var request = new FrameStreamRequest(
+            StreamUrl: "https://example.com/video.mp4",
+            IsSyntheticDemo: false,
+            Columns: 100,
+            Rows: 30,
+            TargetFps: 20,
+            StartOffsetSeconds: 10.5);
+
+        IReadOnlyList<string> args = FfmpegMediaService.BuildFrameArguments(request, hwAccel);
+
+        Assert.DoesNotContain("-hwaccel", args);
+        Assert.Equal(FfmpegMediaService.BuildFrameArguments(request), args);
+    }
+
+    [Theory]
+    [InlineData("Cuda", "cuda")]
+    [InlineData("cuda", "cuda")]
+    [InlineData("Vaapi", "vaapi")]
+    [InlineData("VAAPI", "vaapi")]
+    public void BuildFrameArguments_HardwareAccel_NonSynthetic_EmitsHwAccelBeforeInputFlags(
+        string hwAccelInput,
+        string expectedBackend)
+    {
+        var request = new FrameStreamRequest(
+            StreamUrl: "https://rr1---sn-example.googlevideo.com/videoplayback?id=1",
+            IsSyntheticDemo: false,
+            Columns: 120,
+            Rows: 36,
+            TargetFps: 24,
+            StartOffsetSeconds: 12.5,
+            HttpHeaders: new Dictionary<string, string> { ["User-Agent"] = "Mozilla/5.0" });
+
+        IReadOnlyList<string> args = FfmpegMediaService.BuildFrameArguments(request, hwAccelInput);
+
+        AssertSequentialPair(args, "-hwaccel", expectedBackend);
+        Assert.DoesNotContain("-hwaccel_output_format", args);
+
+        int hwAccelIdx = IndexOf(args, "-hwaccel");
+        int reconnectIdx = IndexOf(args, "-reconnect");
+        int headersIdx = IndexOf(args, "-headers");
+        int seekIdx = IndexOf(args, "-ss");
+        int inputIdx = IndexOf(args, "-i");
+
+        Assert.True(hwAccelIdx >= 0);
+        Assert.True(hwAccelIdx < reconnectIdx, "Expected -hwaccel before -reconnect.");
+        Assert.True(hwAccelIdx < headersIdx, "Expected -hwaccel before -headers.");
+        Assert.True(hwAccelIdx < seekIdx, "Expected -hwaccel before -ss.");
+        Assert.True(hwAccelIdx < inputIdx, "Expected -hwaccel before -i.");
+    }
+
+    [Theory]
+    [InlineData("None")]
+    [InlineData("Auto")]
+    [InlineData("Cuda")]
+    [InlineData("Vaapi")]
+    public void BuildFrameArguments_SyntheticDemo_NeverEmitsHwAccelFlags(string hwAccel)
+    {
+        var request = new FrameStreamRequest(
+            StreamUrl: "testsrc2=size=640x360:rate=20",
+            IsSyntheticDemo: true,
+            Columns: 80,
+            Rows: 24,
+            TargetFps: 20);
+
+        IReadOnlyList<string> args = FfmpegMediaService.BuildFrameArguments(request, hwAccel);
+
+        Assert.DoesNotContain("-hwaccel", args);
+        AssertSequentialPair(args, "-f", "lavfi");
+        AssertSequentialPair(args, "-i", "testsrc2=size=640x360:rate=20");
+    }
+
+    [Theory]
+    [InlineData("Hardware acceleration methods:\nvdpau\ncuda\nvaapi\n", true, true, "cuda")]
+    [InlineData("Hardware acceleration methods:\r\n  CUDA \r\n  VAAPI \r\n", true, true, "cuda")]
+    [InlineData("Hardware acceleration methods:\ncuda\nvaapi\n", false, true, "vaapi")]
+    [InlineData("Hardware acceleration methods:\nvaapi\n", true, true, "vaapi")]
+    [InlineData("Hardware acceleration methods:\ncuda\n", true, false, "cuda")]
+    [InlineData("Hardware acceleration methods:\ncuda\n", false, false, null)]
+    [InlineData("Hardware acceleration methods:\nvaapi\n", true, false, null)]
+    [InlineData("Hardware acceleration methods:\nvdpau\ndrm\n", true, true, null)]
+    [InlineData("", true, true, null)]
+    [InlineData(null, true, true, null)]
+    public void ParseBestHwAccel_SelectsHighestPrioritySupportedBackend(
+        string? hwaccelsOutput,
+        bool hasNvidiaDevice,
+        bool hasVaapiDevice,
+        string? expected)
+    {
+        string? actual = FfmpegMediaService.ParseBestHwAccel(
+            hwaccelsOutput,
+            hasNvidiaDevice,
+            hasVaapiDevice);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
     public void BuildAudioArguments_HttpStreamWithSeekAndHeaders_IncludesReconnectHeadersSeekAndMp3Flags()
     {
         var headers = new Dictionary<string, string>

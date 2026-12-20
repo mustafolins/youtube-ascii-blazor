@@ -17,6 +17,9 @@ builder.Services.AddSignalR(options =>
     options.MaximumReceiveMessageSize = 512 * 1024;
 });
 
+builder.Services.Configure<FfmpegOptions>(
+    builder.Configuration.GetSection(FfmpegOptions.SectionName));
+
 string? mediaWorkerEndpoint =
     builder.Configuration["services:mediaworker:http:0"] ??
     builder.Configuration["services:mediaworker:https:0"] ??

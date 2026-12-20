@@ -7,22 +7,17 @@ namespace YoutubeAsciiBlazor.ViewModels;
 /// View model for the stream telemetry HUD strip encapsulating formatted metrics,
 /// video metadata presentation, and interactive VOD timeline drag-seek state.
 /// </summary>
-public sealed class StreamHudViewModel : ViewModelBase
+/// <remarks>
+/// Initializes a new instance of <see cref="StreamHudViewModel"/>.
+/// </remarks>
+/// <param name="seekAsync">Command delegate invoked when the user commits a seek position.</param>
+public sealed class StreamHudViewModel(Func<TimeSpan, Task> seekAsync) : ViewModelBase
 {
-    private readonly Func<TimeSpan, Task> _seekAsync;
+    private readonly Func<TimeSpan, Task> _seekAsync = seekAsync ?? throw new ArgumentNullException(nameof(seekAsync));
 
     private StreamTelemetry _telemetry = StreamTelemetry.Initial();
     private bool _isDragging;
     private double _dragSeconds;
-
-    /// <summary>
-    /// Initializes a new instance of <see cref="StreamHudViewModel"/>.
-    /// </summary>
-    /// <param name="seekAsync">Command delegate invoked when the user commits a seek position.</param>
-    public StreamHudViewModel(Func<TimeSpan, Task> seekAsync)
-    {
-        _seekAsync = seekAsync ?? throw new ArgumentNullException(nameof(seekAsync));
-    }
 
     /// <summary>Gets the latest playback telemetry snapshot.</summary>
     public StreamTelemetry Telemetry => _telemetry;

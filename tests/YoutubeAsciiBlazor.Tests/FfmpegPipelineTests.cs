@@ -119,6 +119,165 @@ public class FfmpegPipelineTests
         await AssertNoLeakedFfmpegProcessesAsync(baselineFfmpegPids);
     }
 
+    [Fact]
+    public void FfmpegOptions_DefaultValues_MatchExpectedSectionAndNoneMode()
+    {
+        var options = new FfmpegOptions();
+
+        Assert.Equal("Ffmpeg", FfmpegOptions.SectionName);
+        Assert.Equal(FfmpegHardwareAcceleration.None, options.HardwareAcceleration);
+    }
+
+    [Fact]
+    public void BuildFrameArguments_None_EmitsNoHwAccelFlags()
+    {
+        VideoInfo video = CreateHttpVideoInfo();
+
+        IReadOnlyList<string> defaultArgs = FfmpegFrameStream.BuildFrameArguments(
+            video, columns: 120, rows: 36, targetFps: 20, startOffset: TimeSpan.FromSeconds(12.5));
+        IReadOnlyList<string> noneArgs = FfmpegFrameStream.BuildFrameArguments(
+            video, columns: 120, rows: 36, targetFps: 20, startOffset: TimeSpan.FromSeconds(12.5), FfmpegHardwareAcceleration.None);
+
+        Assert.DoesNotContain("-hwaccel", defaultArgs);
+        Assert.DoesNotContain("-hwaccel", noneArgs);
+        Assert.Equal(defaultArgs, noneArgs);
+        AssertSequentialPair(noneArgs, "-reconnect", "1");
+        AssertSequentialPair(noneArgs, "-ss", "12.5");
+        AssertSequentialPair(noneArgs, "-i", video.StreamUrl);
+    }
+
+    [Fact]
+    public void BuildFrameArguments_UnresolvedAuto_EmitsNoHwAccelFlags()
+    {
+        VideoInfo video = CreateHttpVideoInfo();
+
+        IReadOnlyList<string> args = FfmpegFrameStream.BuildFrameArguments(
+            video, columns: 100, rows: 30, targetFps: 24, startOffset: TimeSpan.Zero, FfmpegHardwareAcceleration.Auto);
+
+        Assert.DoesNotContain("-hwaccel", args);
+    }
+
+    [Theory]
+    [InlineData(FfmpegHardwareAcceleration.Cuda, "cuda")]
+    [InlineData(FfmpegHardwareAcceleration.Vaapi, "vaapi")]
+    public void BuildFrameArguments_HardwareAccel_NonSynthetic_EmitsHwAccelBeforeInputFlags(
+        FfmpegHardwareAcceleration hwAccel,
+        string expectedBackend)
+    {
+        VideoInfo video = CreateHttpVideoInfo();
+
+        IReadOnlyList<string> args = FfmpegFrameStream.BuildFrameArguments(
+            video, columns: 120, rows: 36, targetFps: 20, startOffset: TimeSpan.FromSeconds(15.25), hwAccel);
+
+        AssertSequentialPair(args, "-hwaccel", expectedBackend);
+        Assert.DoesNotContain("-hwaccel_output_format", args);
+
+        int hwAccelIdx = IndexOf(args, "-hwaccel");
+        int reconnectIdx = IndexOf(args, "-reconnect");
+        int headersIdx = IndexOf(args, "-headers");
+        int seekIdx = IndexOf(args, "-ss");
+        int inputIdx = IndexOf(args, "-i");
+
+        Assert.True(hwAccelIdx >= 0);
+        Assert.True(hwAccelIdx < reconnectIdx, "Expected -hwaccel before -reconnect.");
+        Assert.True(hwAccelIdx < headersIdx, "Expected -hwaccel before -headers.");
+        Assert.True(hwAccelIdx < seekIdx, "Expected -hwaccel before -ss.");
+        Assert.True(hwAccelIdx < inputIdx, "Expected -hwaccel before -i.");
+    }
+
+    [Theory]
+    [InlineData(FfmpegHardwareAcceleration.None)]
+    [InlineData(FfmpegHardwareAcceleration.Auto)]
+    [InlineData(FfmpegHardwareAcceleration.Cuda)]
+    [InlineData(FfmpegHardwareAcceleration.Vaapi)]
+    public void BuildFrameArguments_SyntheticDemo_NeverEmitsHwAccelFlags(FfmpegHardwareAcceleration hwAccel)
+    {
+        var demoVideo = new VideoInfo(
+            SourceInput: "demo://testsrc",
+            Title: "Test Source",
+            Author: "FFmpeg",
+            Duration: null,
+            SourceWidth: 640,
+            SourceHeight: 360,
+            StreamUrl: "lavfi:testsrc2=size=640x360:rate=20",
+            IsSyntheticDemo: true,
+            ResolverUsed: "DemoLavfi");
+
+        IReadOnlyList<string> args = FfmpegFrameStream.BuildFrameArguments(
+            demoVideo, columns: 80, rows: 24, targetFps: 20, startOffset: TimeSpan.FromSeconds(5), hwAccel);
+
+        Assert.DoesNotContain("-hwaccel", args);
+        AssertSequentialPair(args, "-f", "lavfi");
+        AssertSequentialPair(args, "-i", "testsrc2=size=640x360:rate=20");
+    }
+
+    [Theory]
+    [InlineData("Hardware acceleration methods:\nvdpau\ncuda\nvaapi\ndrm\n", true, true, FfmpegHardwareAcceleration.Cuda)]
+    [InlineData("Hardware acceleration methods:\r\n  CUDA  \r\n  VAAPI  \r\n", true, true, FfmpegHardwareAcceleration.Cuda)]
+    [InlineData("Hardware acceleration methods:\ncuda\nvaapi\n", false, true, FfmpegHardwareAcceleration.Vaapi)]
+    [InlineData("Hardware acceleration methods:\nvdpau\nvaapi\n", true, true, FfmpegHardwareAcceleration.Vaapi)]
+    [InlineData("Hardware acceleration methods:\ncuda\n", true, false, FfmpegHardwareAcceleration.Cuda)]
+    [InlineData("Hardware acceleration methods:\ncuda\n", false, false, FfmpegHardwareAcceleration.None)]
+    [InlineData("Hardware acceleration methods:\nvaapi\n", true, false, FfmpegHardwareAcceleration.None)]
+    [InlineData("Hardware acceleration methods:\nvdpau\ndrm\nvulkan\n", true, true, FfmpegHardwareAcceleration.None)]
+    [InlineData("", true, true, FfmpegHardwareAcceleration.None)]
+    [InlineData(null, true, true, FfmpegHardwareAcceleration.None)]
+    public void ParseBestHwAccel_SelectsHighestPrioritySupportedBackend(
+        string? hwaccelsOutput,
+        bool hasNvidiaDevice,
+        bool hasVaapiDevice,
+        FfmpegHardwareAcceleration expected)
+    {
+        FfmpegHardwareAcceleration actual = FfmpegFrameStream.ParseBestHwAccel(
+            hwaccelsOutput,
+            hasNvidiaDevice,
+            hasVaapiDevice);
+
+        Assert.Equal(expected, actual);
+    }
+
+    private static VideoInfo CreateHttpVideoInfo() => new(
+        SourceInput: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        Title: "Sample Video",
+        Author: "Sample Channel",
+        Duration: TimeSpan.FromMinutes(3),
+        SourceWidth: 1280,
+        SourceHeight: 720,
+        StreamUrl: "https://rr1---sn-example.googlevideo.com/videoplayback?id=1",
+        IsSyntheticDemo: false,
+        ResolverUsed: "YoutubeExplode",
+        HttpHeaders: new Dictionary<string, string>
+        {
+            ["User-Agent"] = "Mozilla/5.0",
+            ["Referer"] = "https://www.youtube.com/"
+        });
+
+    private static int IndexOf(IReadOnlyList<string> args, string value)
+    {
+        for (int i = 0; i < args.Count; i++)
+        {
+            if (args[i] == value)
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static void AssertSequentialPair(IReadOnlyList<string> args, string flag, string expectedValue)
+    {
+        for (int i = 0; i < args.Count - 1; i++)
+        {
+            if (args[i] == flag && args[i + 1] == expectedValue)
+            {
+                return;
+            }
+        }
+
+        Assert.Fail($"Expected sequential arguments '{flag} {expectedValue}' in [{string.Join(", ", args)}].");
+    }
+
     private static HashSet<int> SnapshotFfmpegPids()
     {
         var pids = new HashSet<int>();

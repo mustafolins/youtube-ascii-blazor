@@ -7,17 +7,38 @@ namespace YoutubeAsciiBlazor.ViewModels;
 /// View model for the studio control deck encapsulating transport button states, theme selection,
 /// rendering option commands, display effect toggles, and live audio volume/mute presentation.
 /// </summary>
-public sealed class ControlDeckViewModel : ViewModelBase
+/// <remarks>
+/// Initializes a new instance of <see cref="ControlDeckViewModel"/>.
+/// </remarks>
+/// <param name="togglePlayPauseAsync">Command delegate for play/pause toggling.</param>
+/// <param name="stopAsync">Command delegate for stopping playback.</param>
+/// <param name="copyFrameAsync">Command delegate for copying the latest ASCII frame.</param>
+/// <param name="downloadFrameAsync">Command delegate for downloading the latest ASCII frame as text.</param>
+/// <param name="toggleFullscreenAsync">Command delegate for toggling viewport fullscreen mode.</param>
+/// <param name="updateOptionsAsync">Command delegate invoked whenever any rendering option changes.</param>
+/// <param name="toggleMuteAsync">Command delegate for toggling audio mute.</param>
+/// <param name="setVolumeAsync">Command delegate for setting audio volume (0–100).</param>
+/// <param name="unmutePromptAsync">Command delegate invoked when clicking the autoplay-blocked unmute prompt.</param>
+public sealed class ControlDeckViewModel(
+    Func<Task> togglePlayPauseAsync,
+    Func<Task> stopAsync,
+    Func<Task> copyFrameAsync,
+    Func<Task> downloadFrameAsync,
+    Func<Task> toggleFullscreenAsync,
+    Func<AsciiRenderOptions, Task> updateOptionsAsync,
+    Func<Task> toggleMuteAsync,
+    Func<int, Task> setVolumeAsync,
+    Func<Task> unmutePromptAsync) : ViewModelBase
 {
-    private readonly Func<Task> _togglePlayPauseAsync;
-    private readonly Func<Task> _stopAsync;
-    private readonly Func<Task> _copyFrameAsync;
-    private readonly Func<Task> _downloadFrameAsync;
-    private readonly Func<Task> _toggleFullscreenAsync;
-    private readonly Func<AsciiRenderOptions, Task> _updateOptionsAsync;
-    private readonly Func<Task> _toggleMuteAsync;
-    private readonly Func<int, Task> _setVolumeAsync;
-    private readonly Func<Task> _unmutePromptAsync;
+    private readonly Func<Task> _togglePlayPauseAsync = togglePlayPauseAsync ?? throw new ArgumentNullException(nameof(togglePlayPauseAsync));
+    private readonly Func<Task> _stopAsync = stopAsync ?? throw new ArgumentNullException(nameof(stopAsync));
+    private readonly Func<Task> _copyFrameAsync = copyFrameAsync ?? throw new ArgumentNullException(nameof(copyFrameAsync));
+    private readonly Func<Task> _downloadFrameAsync = downloadFrameAsync ?? throw new ArgumentNullException(nameof(downloadFrameAsync));
+    private readonly Func<Task> _toggleFullscreenAsync = toggleFullscreenAsync ?? throw new ArgumentNullException(nameof(toggleFullscreenAsync));
+    private readonly Func<AsciiRenderOptions, Task> _updateOptionsAsync = updateOptionsAsync ?? throw new ArgumentNullException(nameof(updateOptionsAsync));
+    private readonly Func<Task> _toggleMuteAsync = toggleMuteAsync ?? throw new ArgumentNullException(nameof(toggleMuteAsync));
+    private readonly Func<int, Task> _setVolumeAsync = setVolumeAsync ?? throw new ArgumentNullException(nameof(setVolumeAsync));
+    private readonly Func<Task> _unmutePromptAsync = unmutePromptAsync ?? throw new ArgumentNullException(nameof(unmutePromptAsync));
 
     private AsciiRenderOptions _options = new();
     private StreamTelemetry _telemetry = StreamTelemetry.Initial();
@@ -28,40 +49,6 @@ public sealed class ControlDeckViewModel : ViewModelBase
     private bool _isMuted;
     private int _volume = 80;
     private bool _audioAutoplayBlocked;
-
-    /// <summary>
-    /// Initializes a new instance of <see cref="ControlDeckViewModel"/>.
-    /// </summary>
-    /// <param name="togglePlayPauseAsync">Command delegate for play/pause toggling.</param>
-    /// <param name="stopAsync">Command delegate for stopping playback.</param>
-    /// <param name="copyFrameAsync">Command delegate for copying the latest ASCII frame.</param>
-    /// <param name="downloadFrameAsync">Command delegate for downloading the latest ASCII frame as text.</param>
-    /// <param name="toggleFullscreenAsync">Command delegate for toggling viewport fullscreen mode.</param>
-    /// <param name="updateOptionsAsync">Command delegate invoked whenever any rendering option changes.</param>
-    /// <param name="toggleMuteAsync">Command delegate for toggling audio mute.</param>
-    /// <param name="setVolumeAsync">Command delegate for setting audio volume (0–100).</param>
-    /// <param name="unmutePromptAsync">Command delegate invoked when clicking the autoplay-blocked unmute prompt.</param>
-    public ControlDeckViewModel(
-        Func<Task> togglePlayPauseAsync,
-        Func<Task> stopAsync,
-        Func<Task> copyFrameAsync,
-        Func<Task> downloadFrameAsync,
-        Func<Task> toggleFullscreenAsync,
-        Func<AsciiRenderOptions, Task> updateOptionsAsync,
-        Func<Task> toggleMuteAsync,
-        Func<int, Task> setVolumeAsync,
-        Func<Task> unmutePromptAsync)
-    {
-        _togglePlayPauseAsync = togglePlayPauseAsync ?? throw new ArgumentNullException(nameof(togglePlayPauseAsync));
-        _stopAsync = stopAsync ?? throw new ArgumentNullException(nameof(stopAsync));
-        _copyFrameAsync = copyFrameAsync ?? throw new ArgumentNullException(nameof(copyFrameAsync));
-        _downloadFrameAsync = downloadFrameAsync ?? throw new ArgumentNullException(nameof(downloadFrameAsync));
-        _toggleFullscreenAsync = toggleFullscreenAsync ?? throw new ArgumentNullException(nameof(toggleFullscreenAsync));
-        _updateOptionsAsync = updateOptionsAsync ?? throw new ArgumentNullException(nameof(updateOptionsAsync));
-        _toggleMuteAsync = toggleMuteAsync ?? throw new ArgumentNullException(nameof(toggleMuteAsync));
-        _setVolumeAsync = setVolumeAsync ?? throw new ArgumentNullException(nameof(setVolumeAsync));
-        _unmutePromptAsync = unmutePromptAsync ?? throw new ArgumentNullException(nameof(unmutePromptAsync));
-    }
 
     /// <summary>Gets the active rendering options.</summary>
     public AsciiRenderOptions Options => _options;

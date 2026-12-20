@@ -7,10 +7,19 @@ namespace YoutubeAsciiBlazor.ViewModels;
 /// View model for the top source bar providing URL/ID input state, FFmpeg status presentation,
 /// built-in demo presets, featured YouTube samples, and stream launch commands.
 /// </summary>
-public sealed class SourceBarViewModel : ViewModelBase
+/// <remarks>
+/// Initializes a new instance of <see cref="SourceBarViewModel"/>.
+/// </remarks>
+/// <param name="demoPresets">Catalog of built-in procedural FFmpeg demo presets.</param>
+/// <param name="startStreamAsync">Command delegate invoked when starting a stream from user input or a preset.</param>
+/// <param name="onSourceUrlChanged">Optional callback notified whenever <see cref="SourceUrl"/> changes.</param>
+public sealed class SourceBarViewModel(
+    IReadOnlyList<DemoPreset> demoPresets,
+    Func<string, Task> startStreamAsync,
+    Action<string>? onSourceUrlChanged = null) : ViewModelBase
 {
-    private readonly Func<string, Task> _startStreamAsync;
-    private readonly Action<string>? _onSourceUrlChanged;
+    private readonly Func<string, Task> _startStreamAsync = startStreamAsync ?? throw new ArgumentNullException(nameof(startStreamAsync));
+    private readonly Action<string>? _onSourceUrlChanged = onSourceUrlChanged;
 
     private string _sourceUrl = string.Empty;
     private bool _isFfmpegAvailable = true;
@@ -18,24 +27,8 @@ public sealed class SourceBarViewModel : ViewModelBase
     private PlaybackStatus _status = PlaybackStatus.Idle;
     private string? _activeSourceInput;
 
-    /// <summary>
-    /// Initializes a new instance of <see cref="SourceBarViewModel"/>.
-    /// </summary>
-    /// <param name="demoPresets">Catalog of built-in procedural FFmpeg demo presets.</param>
-    /// <param name="startStreamAsync">Command delegate invoked when starting a stream from user input or a preset.</param>
-    /// <param name="onSourceUrlChanged">Optional callback notified whenever <see cref="SourceUrl"/> changes.</param>
-    public SourceBarViewModel(
-        IReadOnlyList<DemoPreset> demoPresets,
-        Func<string, Task> startStreamAsync,
-        Action<string>? onSourceUrlChanged = null)
-    {
-        DemoPresets = demoPresets ?? throw new ArgumentNullException(nameof(demoPresets));
-        _startStreamAsync = startStreamAsync ?? throw new ArgumentNullException(nameof(startStreamAsync));
-        _onSourceUrlChanged = onSourceUrlChanged;
-    }
-
     /// <summary>Gets the built-in procedural FFmpeg demo presets.</summary>
-    public IReadOnlyList<DemoPreset> DemoPresets { get; }
+    public IReadOnlyList<DemoPreset> DemoPresets { get; } = demoPresets ?? throw new ArgumentNullException(nameof(demoPresets));
 
     /// <summary>Gets the curated featured YouTube samples shown as quick-launch pills.</summary>
     public IReadOnlyList<YouTubeSample> FeaturedSamples => YouTubeSampleCatalog.FeaturedSamples;

@@ -5,6 +5,9 @@ var builder = WebApplication.CreateBuilder(args);
 builder.AddServiceDefaults();
 builder.Services.AddControllers();
 
+builder.Services.Configure<FfmpegWorkerOptions>(
+    builder.Configuration.GetSection(FfmpegWorkerOptions.SectionName));
+
 builder.Services.AddSingleton<IExecutableProbe, ExecutableProbe>();
 builder.Services.AddSingleton<IFfmpegMediaService, FfmpegMediaService>();
 builder.Services.AddSingleton<IYtDlpResolverService, YtDlpResolverService>();
