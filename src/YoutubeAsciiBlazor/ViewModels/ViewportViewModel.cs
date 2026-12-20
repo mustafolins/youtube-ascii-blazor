@@ -29,6 +29,7 @@ public sealed class ViewportViewModel(Func<Task>? retryAsync = null) : ViewModel
 
     private StreamTelemetry _telemetry = StreamTelemetry.Initial();
     private AsciiRenderOptions _options = new();
+    private SearchState _searchState = SearchState.Idle;
     private bool _hasFrame;
 
     /// <summary>Gets the ASCII art banner shown in the standby overlay.</summary>
@@ -39,6 +40,12 @@ public sealed class ViewportViewModel(Func<Task>? retryAsync = null) : ViewModel
 
     /// <summary>Gets the active ASCII rendering options.</summary>
     public AsciiRenderOptions Options => _options;
+
+    /// <summary>Gets the latest YouTube search state snapshot.</summary>
+    public SearchState SearchState => _searchState;
+
+    /// <summary>Gets a value indicating whether a YouTube search request is currently running.</summary>
+    public bool IsSearching => _searchState.IsSearching;
 
     /// <summary>Gets a value indicating whether at least one ASCII frame has been rendered for the current stream.</summary>
     public bool HasFrame => _hasFrame;
@@ -53,13 +60,34 @@ public sealed class ViewportViewModel(Func<Task>? retryAsync = null) : ViewModel
     public bool ShowScanlines => _options.EnableScanlines;
 
     /// <summary>Gets a value indicating whether the standby splash overlay should be shown.</summary>
-    public bool ShowSplashOverlay => _telemetry.Status == PlaybackStatus.Idle && !_hasFrame;
+    public bool ShowSplashOverlay =>
+        _telemetry.Status == PlaybackStatus.Idle &&
+        !_hasFrame &&
+        !_searchState.IsSearching &&
+        !_searchState.HasError;
 
-    /// <summary>Gets a value indicating whether the resolving spinner overlay should be shown.</summary>
-    public bool ShowResolvingOverlay => _telemetry.Status == PlaybackStatus.Resolving && !_hasFrame;
+    /// <summary>Gets a value indicating whether the searching/resolving spinner overlay should be shown.</summary>
+    public bool ShowResolvingOverlay =>
+        (_telemetry.Status == PlaybackStatus.Resolving || _searchState.IsSearching) &&
+        !_hasFrame;
+
+    /// <summary>Gets a value indicating whether the viewport is specifically showing the YouTube search spinner overlay.</summary>
+    public bool ShowSearchingOverlay => _searchState.IsSearching && !_hasFrame;
 
     /// <summary>Gets a value indicating whether the error banner overlay should be shown.</summary>
-    public bool ShowErrorOverlay => _telemetry.Status == PlaybackStatus.Error;
+    public bool ShowErrorOverlay => _telemetry.Status == PlaybackStatus.Error || _searchState.HasError;
+
+    /// <summary>Gets the heading displayed in the searching/resolving overlay.</summary>
+    public string ResolvingOverlayTitle => _searchState.IsSearching
+        ? "SEARCHING YOUTUBE"
+        : "RESOLVING VIDEO STREAM";
+
+    /// <summary>Gets the subtitle displayed in the searching/resolving overlay.</summary>
+    public string ResolvingOverlaySubtitle => _searchState.IsSearching
+        ? (!string.IsNullOrWhiteSpace(_searchState.ActiveQuery)
+            ? $"Finding playable videos for \"{_searchState.ActiveQuery}\"..."
+            : "Finding playable YouTube videos...")
+        : "Negotiating media source and warming up FFmpeg raw RGB24 pipeline...";
 
     /// <summary>Gets the CSS class corresponding to the active viewport color theme.</summary>
     public string ThemeCssClass => _options.Theme switch
@@ -73,31 +101,44 @@ public sealed class ViewportViewModel(Func<Task>? retryAsync = null) : ViewModel
     };
 
     /// <summary>Gets the CSS modifier class for the live status badge.</summary>
-    public string BadgeCssClass => _telemetry.Status switch
-    {
-        PlaybackStatus.Streaming => "live",
-        PlaybackStatus.Paused => "paused",
-        PlaybackStatus.Resolving => "resolving",
-        PlaybackStatus.Error => "error",
-        PlaybackStatus.Ended => "ended",
-        _ => "idle"
-    };
+    public string BadgeCssClass =>
+        _searchState.IsSearching
+            ? "resolving"
+            : _searchState.HasError
+                ? "error"
+                : _telemetry.Status switch
+                {
+                    PlaybackStatus.Streaming => "live",
+                    PlaybackStatus.Paused => "paused",
+                    PlaybackStatus.Resolving => "resolving",
+                    PlaybackStatus.Error => "error",
+                    PlaybackStatus.Ended => "ended",
+                    _ => "idle"
+                };
 
     /// <summary>Gets the formatted status label displayed inside the viewport badge.</summary>
-    public string BadgeText => _telemetry.Status switch
-    {
-        PlaybackStatus.Streaming => $"LIVE {_telemetry.ActualFps.ToString("0.0", CultureInfo.InvariantCulture)} FPS",
-        PlaybackStatus.Paused => "PAUSED",
-        PlaybackStatus.Resolving => "RESOLVING",
-        PlaybackStatus.Error => "ERROR",
-        PlaybackStatus.Ended => "ENDED",
-        _ => "STANDBY"
-    };
+    public string BadgeText =>
+        _searchState.IsSearching
+            ? "SEARCHING"
+            : _searchState.HasError
+                ? "ERROR"
+                : _telemetry.Status switch
+                {
+                    PlaybackStatus.Streaming => $"LIVE {_telemetry.ActualFps.ToString("0.0", CultureInfo.InvariantCulture)} FPS",
+                    PlaybackStatus.Paused => "PAUSED",
+                    PlaybackStatus.Resolving => "RESOLVING",
+                    PlaybackStatus.Error => "ERROR",
+                    PlaybackStatus.Ended => "ENDED",
+                    _ => "STANDBY"
+                };
 
     /// <summary>Gets the user-facing error message displayed in the error overlay.</summary>
-    public string ErrorMessage => string.IsNullOrWhiteSpace(_telemetry.ErrorMessage)
-        ? "Unable to stream the requested video source."
-        : _telemetry.ErrorMessage;
+    public string ErrorMessage =>
+        _searchState.HasError && !string.IsNullOrWhiteSpace(_searchState.ErrorMessage)
+            ? _searchState.ErrorMessage
+            : string.IsNullOrWhiteSpace(_telemetry.ErrorMessage)
+                ? "Unable to stream the requested video source."
+                : _telemetry.ErrorMessage;
 
     /// <summary>
     /// Retries the failed video stream if a retry command is configured.
@@ -110,7 +151,12 @@ public sealed class ViewportViewModel(Func<Task>? retryAsync = null) : ViewModel
     /// <param name="telemetry">Latest playback telemetry snapshot.</param>
     /// <param name="options">Active rendering options.</param>
     /// <param name="hasFrame">Whether at least one frame has been rendered.</param>
-    public void UpdateState(StreamTelemetry telemetry, AsciiRenderOptions options, bool hasFrame)
+    /// <param name="searchState">Optional YouTube search state snapshot.</param>
+    public void UpdateState(
+        StreamTelemetry telemetry,
+        AsciiRenderOptions options,
+        bool hasFrame,
+        SearchState? searchState = null)
     {
         ArgumentNullException.ThrowIfNull(telemetry);
         ArgumentNullException.ThrowIfNull(options);
@@ -118,6 +164,7 @@ public sealed class ViewportViewModel(Func<Task>? retryAsync = null) : ViewModel
         _telemetry = telemetry;
         _options = options;
         _hasFrame = hasFrame;
+        _searchState = searchState ?? SearchState.Idle;
         OnPropertyChanged(string.Empty);
     }
 

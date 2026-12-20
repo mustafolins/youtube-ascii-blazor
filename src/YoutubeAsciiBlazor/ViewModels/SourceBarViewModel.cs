@@ -26,6 +26,7 @@ public sealed class SourceBarViewModel(
     private bool _isCheckingFfmpeg = true;
     private PlaybackStatus _status = PlaybackStatus.Idle;
     private string? _activeSourceInput;
+    private SearchState _searchState = SearchState.Idle;
 
     /// <summary>Gets the built-in procedural FFmpeg demo presets.</summary>
     public IReadOnlyList<DemoPreset> DemoPresets { get; } = demoPresets ?? throw new ArgumentNullException(nameof(demoPresets));
@@ -46,6 +47,9 @@ public sealed class SourceBarViewModel(
             }
 
             OnPropertyChanged(nameof(HasSourceUrl));
+            OnPropertyChanged(nameof(DetectedInputKind));
+            OnPropertyChanged(nameof(IsSearchInput));
+            OnPropertyChanged(nameof(SubmitButtonLabel));
             OnPropertyChanged(nameof(CanSubmit));
             _onSourceUrlChanged?.Invoke(normalized);
         }
@@ -66,14 +70,42 @@ public sealed class SourceBarViewModel(
     /// <summary>Gets a value indicating whether a non-whitespace source URL is entered.</summary>
     public bool HasSourceUrl => !string.IsNullOrWhiteSpace(_sourceUrl);
 
+    /// <summary>Gets the latest YouTube search state snapshot, including retained results for future results-list UI binding.</summary>
+    public SearchState SearchState => _searchState;
+
+    /// <summary>Gets the normalized search results retained from the most recent YouTube search.</summary>
+    public IReadOnlyList<YouTubeSearchItem> SearchResults => _searchState.Results;
+
+    /// <summary>Gets a value indicating whether a YouTube search request is currently running.</summary>
+    public bool IsSearching => _searchState.IsSearching;
+
     /// <summary>Gets a value indicating whether the stream is currently resolving.</summary>
     public bool IsResolving => _status == PlaybackStatus.Resolving;
 
+    /// <summary>Gets a value indicating whether either a YouTube search or video stream resolution is in progress.</summary>
+    public bool IsBusy => IsSearching || IsResolving;
+
+    /// <summary>Gets the semantic classification of the current <see cref="SourceUrl"/> omnibox text.</summary>
+    public SourceInputKind DetectedInputKind => SourceInputClassifier.Classify(_sourceUrl).Kind;
+
+    /// <summary>Gets a value indicating whether the current <see cref="SourceUrl"/> text will execute a YouTube search.</summary>
+    public bool IsSearchInput => SourceInputClassifier.Classify(_sourceUrl).IsSearch;
+
+    /// <summary>Gets the dynamic label displayed on the omnibox submit button.</summary>
+    public string SubmitButtonLabel =>
+        IsSearching
+            ? "Searching..."
+            : IsResolving
+                ? "Resolving..."
+                : IsSearchInput
+                    ? "\u2315 Search & Play"
+                    : "\u25B6 Stream Live";
+
     /// <summary>Gets a value indicating whether the submit button is enabled.</summary>
-    public bool CanSubmit => HasSourceUrl && !IsResolving;
+    public bool CanSubmit => HasSourceUrl && !IsBusy;
 
     /// <summary>Gets a value indicating whether the Random YouTube button is enabled.</summary>
-    public bool CanSelectRandom => !IsResolving;
+    public bool CanSelectRandom => !IsBusy;
 
     /// <summary>Gets the CSS modifier class for the FFmpeg readiness pill.</summary>
     public string FfmpegPillClass =>
@@ -207,6 +239,23 @@ public sealed class SourceBarViewModel(
         OnPropertyChanged(string.Empty);
     }
 
+    /// <summary>
+    /// Synchronizes search lifecycle status and retained search results from the owning studio view model.
+    /// </summary>
+    /// <param name="searchState">Latest studio search state snapshot.</param>
+    public void UpdateSearchState(SearchState searchState)
+    {
+        ArgumentNullException.ThrowIfNull(searchState);
+
+        if (ReferenceEquals(_searchState, searchState) || _searchState == searchState)
+        {
+            return;
+        }
+
+        _searchState = searchState;
+        OnPropertyChanged(string.Empty);
+    }
+
     internal void SetSourceUrlWithoutCallback(string value)
     {
         if (EqualityComparer<string>.Default.Equals(_sourceUrl, value))
@@ -217,6 +266,9 @@ public sealed class SourceBarViewModel(
         _sourceUrl = value;
         OnPropertyChanged(nameof(SourceUrl));
         OnPropertyChanged(nameof(HasSourceUrl));
+        OnPropertyChanged(nameof(DetectedInputKind));
+        OnPropertyChanged(nameof(IsSearchInput));
+        OnPropertyChanged(nameof(SubmitButtonLabel));
         OnPropertyChanged(nameof(CanSubmit));
     }
 }

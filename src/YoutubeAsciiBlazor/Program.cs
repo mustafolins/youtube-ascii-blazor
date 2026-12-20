@@ -49,6 +49,37 @@ else
     builder.Services.AddSingleton<IAudioTranscoder, LocalAudioTranscoder>();
 }
 
+string? searchApiEndpoint =
+    builder.Configuration["services:searchapi:https:0"] ??
+    builder.Configuration["services:searchapi:http:0"] ??
+    builder.Configuration["SearchApi:BaseUrl"];
+bool useSearchApi = !string.IsNullOrWhiteSpace(searchApiEndpoint);
+
+if (useSearchApi)
+{
+#pragma warning disable EXTEXP0001
+    builder.Services.AddHttpClient(SearchApiDefaults.HttpClientName, client =>
+        {
+            client.BaseAddress = new Uri(
+                builder.Configuration["SearchApi:BaseUrl"] ?? "https+http://searchapi");
+        })
+        .RemoveAllResilienceHandlers()
+        .AddServiceDiscovery()
+        .AddStandardResilienceHandler(options =>
+        {
+            options.AttemptTimeout.Timeout = TimeSpan.FromSeconds(6);
+            options.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(15);
+            options.Retry.MaxRetryAttempts = 2;
+        });
+#pragma warning restore EXTEXP0001
+
+    builder.Services.AddSingleton<IYouTubeSearchService, RemoteYouTubeSearchClient>();
+}
+else
+{
+    builder.Services.AddSingleton<IYouTubeSearchService, LocalYoutubeExplodeSearchService>();
+}
+
 builder.Services.AddSingleton<IAsciiConverter, AsciiConverter>();
 builder.Services.AddSingleton<IVideoSourceResolver>(sp => new YouTubeVideoSourceResolver(
     sp.GetService<ILogger<YouTubeVideoSourceResolver>>(),
@@ -71,6 +102,12 @@ builder.Services.Configure<HealthCheckServiceOptions>(options =>
     options.Registrations.Add(new HealthCheckRegistration(
         "ffmpeg",
         sp => new FfmpegBackendHealthCheck(sp.GetRequiredService<IFfmpegFrameStream>(), useMediaWorker),
+        failureStatus: HealthStatus.Degraded,
+        tags: null));
+
+    options.Registrations.Add(new HealthCheckRegistration(
+        "searchapi",
+        sp => new SearchApiBackendHealthCheck(sp.GetRequiredService<IYouTubeSearchService>(), useSearchApi),
         failureStatus: HealthStatus.Degraded,
         tags: null));
 });
@@ -160,5 +197,23 @@ file sealed class FfmpegBackendHealthCheck(IFfmpegFrameStream frameStream, bool 
         return HealthCheckResult.Degraded(useMediaWorker
             ? "Containerized mediaworker FFmpeg backend is unreachable."
             : "Local FFmpeg was not found on PATH.");
+    }
+}
+
+file sealed class SearchApiBackendHealthCheck(IYouTubeSearchService searchService, bool useSearchApi) : IHealthCheck
+{
+    public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
+    {
+        bool available = await searchService.IsAvailableAsync(cancellationToken).ConfigureAwait(false);
+        if (available)
+        {
+            return HealthCheckResult.Healthy(useSearchApi
+                ? "Aspire searchapi sidecar is healthy."
+                : "Local YoutubeExplode search fallback is ready.");
+        }
+
+        return HealthCheckResult.Degraded(useSearchApi
+            ? "Aspire searchapi sidecar is unreachable."
+            : "Local YouTube search backend is unavailable.");
     }
 }

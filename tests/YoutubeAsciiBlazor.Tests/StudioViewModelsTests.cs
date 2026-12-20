@@ -565,13 +565,38 @@ public class StudioViewModelsTests
         FakeAsciiConverter Converter,
         FakeStudioBrowserInterop Interop) CreateStudio(bool attachViewport = true)
     {
+        var (vm, session, resolver, ffmpeg, converter, interop, _) = CreateStudioWithSearch(
+            attachViewport: attachViewport,
+            searchService: null);
+        return (vm, session, resolver, ffmpeg, converter, interop);
+    }
+
+    private static (
+        StudioViewModel Vm,
+        FakePlaybackSession Session,
+        FakeVideoSourceResolver Resolver,
+        FakeFfmpegFrameStream Ffmpeg,
+        FakeAsciiConverter Converter,
+        FakeStudioBrowserInterop Interop,
+        FakeYouTubeSearchService Search) CreateStudioWithSearch(
+        bool attachViewport = true,
+        FakeYouTubeSearchService? searchService = null,
+        bool useSearchService = true)
+    {
         var session = new FakePlaybackSession();
         var resolver = new FakeVideoSourceResolver();
         var ffmpeg = new FakeFfmpegFrameStream();
         var converter = new FakeAsciiConverter();
         var interop = new FakeStudioBrowserInterop();
+        var search = searchService ?? new FakeYouTubeSearchService();
 
-        var vm = new StudioViewModel(session, resolver, ffmpeg, converter, interop)
+        var vm = new StudioViewModel(
+            session,
+            resolver,
+            ffmpeg,
+            converter,
+            interop,
+            useSearchService ? search : null)
         {
             OptionsDebounceDelay = TimeSpan.FromMilliseconds(25),
             CopyFeedbackDuration = TimeSpan.FromMilliseconds(40)
@@ -582,8 +607,29 @@ public class StudioViewModelsTests
             vm.AttachViewport(TestSurfaces);
         }
 
-        return (vm, session, resolver, ffmpeg, converter, interop);
+        return (vm, session, resolver, ffmpeg, converter, interop, search);
     }
+
+    private static YouTubeSearchItem CreateSearchItem(
+        string id = "FtutLA63Cp8",
+        string title = "Bad Apple!! [HD]",
+        string channelTitle = "Test Channel",
+        bool isLive = false,
+        string type = "video",
+        string? url = null) =>
+        new(
+            Id: id,
+            Url: url ?? $"https://www.youtube.com/watch?v={id}",
+            Title: title,
+            ChannelTitle: channelTitle,
+            ChannelId: "UC123",
+            ThumbnailUrl: $"https://i.ytimg.com/vi/{id}/hqdefault.jpg",
+            DurationText: isLive ? "LIVE" : "3:39",
+            DurationSeconds: isLive ? null : 219,
+            PublishedTime: null,
+            ViewCountText: null,
+            IsLive: isLive,
+            Type: type);
 
     [Theory]
     [InlineData(true, false, true, "FFMPEG READY", "ok")]
@@ -901,6 +947,304 @@ public class StudioViewModelsTests
         Assert.Equal(180, session.UpdateOptionsCalls[1].Columns);
     }
 
+    // =========================================================================
+    // YouTube Search Integration & Omnibox ViewModel Tests
+    // =========================================================================
+
+    [Fact]
+    public void SourceBar_DynamicInputClassificationAndSubmitButtonLabel_ReflectInputAndBusyStates()
+    {
+        var vm = new SourceBarViewModel(FakeVideoSourceResolver.DefaultDemos, _ => Task.CompletedTask);
+
+        Assert.Equal("\u25B6 Stream Live", vm.SubmitButtonLabel);
+        Assert.False(vm.IsSearchInput);
+
+        vm.SourceUrl = "bad apple";
+        Assert.Equal(SourceInputKind.SearchQuery, vm.DetectedInputKind);
+        Assert.True(vm.IsSearchInput);
+        Assert.Equal("\u2315 Search & Play", vm.SubmitButtonLabel);
+
+        vm.SourceUrl = "programming";
+        Assert.Equal(SourceInputKind.SearchQuery, vm.DetectedInputKind);
+        Assert.True(vm.IsSearchInput);
+
+        vm.SourceUrl = "https://youtu.be/FtutLA63Cp8";
+        Assert.Equal(SourceInputKind.YouTubeUrl, vm.DetectedInputKind);
+        Assert.False(vm.IsSearchInput);
+        Assert.Equal("\u25B6 Stream Live", vm.SubmitButtonLabel);
+
+        vm.UpdateSearchState(SearchState.Searching("bad apple"));
+        Assert.True(vm.IsSearching);
+        Assert.False(vm.CanSubmit);
+        Assert.False(vm.CanSelectRandom);
+        Assert.Equal("Searching...", vm.SubmitButtonLabel);
+    }
+
+    [Fact]
+    public async Task Studio_SearchHappyPath_RetainsQueryAndResultsAndAutoPlaysFirstVod()
+    {
+        var (vm, session, _, _, _, _, search) = CreateStudioWithSearch();
+        await using var _ = vm;
+
+        await vm.InitializeAsync();
+        YouTubeSearchItem first = CreateSearchItem(id: "FtutLA63Cp8", title: "Bad Apple!! [HD]");
+        YouTubeSearchItem second = CreateSearchItem(id: "aqz-KE-bpKQ", title: "Big Buck Bunny");
+        search.NextResult = new YouTubeSearchResult("bad apple", [first, second], NextPage: "page-2", Engine: "youtubeexplode");
+
+        await vm.StartStreamAsync("  bad apple  ");
+
+        Assert.Single(search.SearchCalls);
+        Assert.Equal("bad apple", search.SearchCalls[0].Query);
+        Assert.Equal("bad apple", vm.SourceUrl);
+        Assert.Equal(2, vm.SearchState.Results.Count);
+        Assert.Equal(first, vm.SearchState.SelectedItem);
+        Assert.Equal("page-2", vm.SearchState.NextPage);
+        Assert.Equal(2, vm.SourceBar.SearchResults.Count);
+
+        Assert.Single(session.StartCalls);
+        Assert.Equal("https://www.youtube.com/watch?v=FtutLA63Cp8", session.StartCalls[0].SourceInput);
+    }
+
+    [Fact]
+    public async Task Studio_SearchCandidateSelection_SkipsNonVideosAndPrefersVodOverLive()
+    {
+        var (vm, session, _, _, _, _, search) = CreateStudioWithSearch();
+        await using var _ = vm;
+
+        await vm.InitializeAsync();
+        YouTubeSearchItem channel = CreateSearchItem(id: "UCchannel123", title: "Music Channel", type: "channel");
+        YouTubeSearchItem playlist = CreateSearchItem(id: "PLplaylist12", title: "Mix Playlist", type: "playlist");
+        YouTubeSearchItem live = CreateSearchItem(id: "jfKfPfyJRdk", title: "Lofi Girl Live", isLive: true);
+        YouTubeSearchItem vod = CreateSearchItem(id: "dQw4w9WgXcQ", title: "Official Video", isLive: false);
+
+        search.NextResult = new YouTubeSearchResult("lofi", [channel, playlist, live, vod]);
+
+        await vm.StartStreamAsync("lofi");
+
+        Assert.Single(session.StartCalls);
+        Assert.Equal("https://www.youtube.com/watch?v=dQw4w9WgXcQ", session.StartCalls[0].SourceInput);
+
+        // If all playable videos are live, falls back to the first live stream
+        session.StartCalls.Clear();
+        search.NextResult = new YouTubeSearchResult("lofi live", [channel, live]);
+        await vm.StartStreamAsync("lofi live");
+
+        Assert.Single(session.StartCalls);
+        Assert.Equal("https://www.youtube.com/watch?v=jfKfPfyJRdk", session.StartCalls[0].SourceInput);
+    }
+
+    [Fact]
+    public async Task Studio_RawElevenCharTokenFailure_FallsBackToSearchWhileExplicitYouTubeUrlDoesNot()
+    {
+        var (vm, session, _, _, _, _, search) = CreateStudioWithSearch();
+        await using var _ = vm;
+
+        await vm.InitializeAsync();
+        YouTubeSearchItem fallbackHit = CreateSearchItem(id: "jfKfPfyJRdk", title: "Lofi HipHop Mix");
+        search.NextResult = new YouTubeSearchResult("lofi-hiphop", [fallbackHit]);
+
+        session.OnStartAsync = (input, _) =>
+        {
+            if (input == "lofi-hiphop")
+            {
+                return session.EmitTelemetryAsync(CreateTelemetry(PlaybackStatus.Error, errorMessage: "Video unavailable"));
+            }
+
+            return session.EmitTelemetryAsync(CreateTelemetry(PlaybackStatus.Streaming, video: CreateVideo(sourceInput: input)));
+        };
+
+        await vm.StartStreamAsync("lofi-hiphop");
+
+        Assert.Equal(2, session.StartCalls.Count);
+        Assert.Equal("lofi-hiphop", session.StartCalls[0].SourceInput);
+        Assert.Equal("https://www.youtube.com/watch?v=jfKfPfyJRdk", session.StartCalls[1].SourceInput);
+        Assert.Single(search.SearchCalls);
+        Assert.Equal("lofi-hiphop", search.SearchCalls[0].Query);
+
+        // Explicit YouTube URL must NEVER fall back to keyword search when resolution fails
+        session.StartCalls.Clear();
+        search.SearchCalls.Clear();
+        session.OnStartAsync = (_, _) =>
+            session.EmitTelemetryAsync(CreateTelemetry(PlaybackStatus.Error, errorMessage: "Private video"));
+
+        await vm.StartStreamAsync("https://youtu.be/dQw4w9WgXcQ");
+
+        Assert.Single(session.StartCalls);
+        Assert.Empty(search.SearchCalls);
+        Assert.True(vm.Viewport.ShowErrorOverlay);
+    }
+
+    [Fact]
+    public async Task Studio_SearchFirstCandidateResolutionFailure_AdvancesToNextCandidateUpToCap()
+    {
+        var (vm, session, _, _, _, _, search) = CreateStudioWithSearch();
+        await using var _ = vm;
+
+        await vm.InitializeAsync();
+        YouTubeSearchItem c1 = CreateSearchItem(id: "aaaaaaaaa1A", title: "Blocked 1");
+        YouTubeSearchItem c2 = CreateSearchItem(id: "bbbbbbbbb2B", title: "Playable 2");
+        YouTubeSearchItem c3 = CreateSearchItem(id: "ccccccccc3C", title: "Playable 3");
+        YouTubeSearchItem c4 = CreateSearchItem(id: "ddddddddd4D", title: "Playable 4");
+        search.NextResult = new YouTubeSearchResult("synthwave", [c1, c2, c3, c4]);
+
+        session.OnStartAsync = (input, _) =>
+        {
+            if (input.Contains("aaaaaaaaa1A", StringComparison.Ordinal))
+            {
+                return session.EmitTelemetryAsync(CreateTelemetry(PlaybackStatus.Error, errorMessage: "Age restricted"));
+            }
+
+            return session.EmitTelemetryAsync(CreateTelemetry(PlaybackStatus.Streaming, video: CreateVideo(sourceInput: input)));
+        };
+
+        await vm.StartStreamAsync("synthwave");
+
+        Assert.Equal(2, session.StartCalls.Count);
+        Assert.Equal(c1.Url, session.StartCalls[0].SourceInput);
+        Assert.Equal(c2.Url, session.StartCalls[1].SourceInput);
+        Assert.Equal(c2, vm.SearchState.SelectedItem);
+
+        // When all candidates fail, stops after max 3 attempts
+        session.StartCalls.Clear();
+        session.OnStartAsync = (_, _) =>
+            session.EmitTelemetryAsync(CreateTelemetry(PlaybackStatus.Error, errorMessage: "All failed"));
+
+        await vm.StartStreamAsync("synthwave");
+        Assert.Equal(3, session.StartCalls.Count);
+        Assert.True(vm.Viewport.ShowErrorOverlay);
+    }
+
+    [Fact]
+    public async Task Studio_SearchingUiStateAndCancellationViaStop_TransitionCleanly()
+    {
+        var (vm, session, _, _, _, _, search) = CreateStudioWithSearch();
+        await using var _ = vm;
+
+        await vm.InitializeAsync();
+        var pendingSearch = new TaskCompletionSource<YouTubeSearchResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        search.CustomSearchAsync = (_, _, ct) =>
+        {
+            ct.Register(() => pendingSearch.TrySetCanceled(ct));
+            return pendingSearch.Task;
+        };
+
+        Task searchTask = vm.StartStreamAsync("programming");
+
+        await WaitUntilAsync(() => vm.SearchState.IsSearching);
+
+        Assert.True(vm.SourceBar.IsSearching);
+        Assert.False(vm.SourceBar.CanSubmit);
+        Assert.Equal("SEARCHING", vm.Viewport.BadgeText);
+        Assert.True(vm.Viewport.ShowSearchingOverlay);
+        Assert.True(vm.Viewport.ShowResolvingOverlay);
+        Assert.False(vm.Viewport.ShowSplashOverlay);
+        Assert.False(vm.Controls.CanTogglePlayPause);
+        Assert.True(vm.Controls.CanStop);
+
+        // User clicks Stop while search is still in flight -> cancels cleanly without starting any stream
+        await vm.StopAsync();
+        await searchTask;
+
+        Assert.False(vm.SearchState.IsSearching);
+        Assert.False(vm.SearchState.HasError);
+        Assert.Equal("STANDBY", vm.Viewport.BadgeText);
+        Assert.Empty(session.StartCalls);
+    }
+
+    [Fact]
+    public async Task Studio_SearchEmptyAndErrorStates_ShowErrorOverlayAndRetryRetriesQuery()
+    {
+        var (vm, session, _, _, _, _, search) = CreateStudioWithSearch();
+        await using var _ = vm;
+
+        await vm.InitializeAsync();
+        search.NextResult = YouTubeSearchResult.Empty("zzznomatch");
+
+        await vm.StartStreamAsync("zzznomatch");
+
+        Assert.True(vm.SearchState.HasError);
+        Assert.True(vm.Viewport.ShowErrorOverlay);
+        Assert.Equal("ERROR", vm.Viewport.BadgeText);
+        Assert.Contains("zzznomatch", vm.Viewport.ErrorMessage);
+        Assert.Empty(session.StartCalls);
+
+        // Retry after sidecar recovers succeeds
+        YouTubeSearchItem recovered = CreateSearchItem(id: "dQw4w9WgXcQ", title: "Recovered Video");
+        search.NextResult = new YouTubeSearchResult("zzznomatch", [recovered]);
+
+        await vm.RetryStreamAsync();
+
+        Assert.Equal(2, search.SearchCalls.Count);
+        Assert.Single(session.StartCalls);
+        Assert.Equal(recovered.Url, session.StartCalls[0].SourceInput);
+
+        // Sidecar exception surfaces clean message
+        search.NextException = new YouTubeSearchException("Search sidecar unreachable.", isUnavailable: true);
+        await vm.StartStreamAsync("cats");
+
+        Assert.True(vm.SearchState.HasError);
+        Assert.True(vm.Viewport.ShowErrorOverlay);
+        Assert.Equal("Search sidecar unreachable.", vm.Viewport.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Studio_SearchWhenUnconfigured_SurfacesActionableError()
+    {
+        var (vm, session, _, _, _, _, _) = CreateStudioWithSearch(useSearchService: false);
+        await using var _ = vm;
+
+        await vm.InitializeAsync();
+        await vm.StartStreamAsync("bad apple");
+
+        Assert.True(vm.SearchState.HasError);
+        Assert.True(vm.Viewport.ShowErrorOverlay);
+        Assert.Contains("Search API", vm.Viewport.ErrorMessage);
+        Assert.Empty(session.StartCalls);
+    }
+
+    [Fact]
+    public async Task Studio_TogglePlayPauseAfterEnded_ReplaysActiveVideoWithoutReSearching()
+    {
+        var (vm, session, _, _, _, _, search) = CreateStudioWithSearch();
+        await using var _ = vm;
+
+        await vm.InitializeAsync();
+        YouTubeSearchItem hit = CreateSearchItem(id: "FtutLA63Cp8", title: "Bad Apple!! [HD]");
+        search.NextResult = new YouTubeSearchResult("bad apple", [hit]);
+
+        await vm.StartStreamAsync("bad apple");
+        Assert.Single(search.SearchCalls);
+        Assert.Single(session.StartCalls);
+
+        VideoInfo resolvedVideo = CreateVideo(sourceInput: hit.Url, title: hit.Title);
+        await session.EmitTelemetryAsync(CreateTelemetry(PlaybackStatus.Ended, video: resolvedVideo));
+
+        await vm.TogglePlayPauseAsync();
+
+        // Must replay the active video URL directly, keeping the query in SourceUrl and NOT re-searching
+        Assert.Single(search.SearchCalls);
+        Assert.Equal(2, session.StartCalls.Count);
+        Assert.Equal(hit.Url, session.StartCalls[1].SourceInput);
+        Assert.Equal("bad apple", vm.SourceUrl);
+    }
+
+    [Theory]
+    [InlineData("demo://waves")]
+    [InlineData("https://youtu.be/FtutLA63Cp8")]
+    [InlineData("https://example.com/sample.mp4")]
+    public async Task Studio_DirectSources_NeverInvokeSearchService(string input)
+    {
+        var (vm, session, _, _, _, _, search) = CreateStudioWithSearch();
+        await using var _ = vm;
+
+        await vm.InitializeAsync();
+        await vm.StartStreamAsync(input);
+
+        Assert.Empty(search.SearchCalls);
+        Assert.Single(session.StartCalls);
+        Assert.Equal(input, session.StartCalls[0].SourceInput);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 1500)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
@@ -930,6 +1274,7 @@ public class StudioViewModelsTests
         public event Func<StreamTelemetry, Task>? OnTelemetryChangedAsync;
 
         public List<(string SourceInput, AsciiRenderOptions? Options, TimeSpan? StartOffset)> StartCalls { get; } = [];
+        public Func<string, CancellationToken, Task>? OnStartAsync { get; set; }
         public int PauseCalls { get; private set; }
         public int ResumeCalls { get; private set; }
         public int StopCalls { get; private set; }
@@ -950,7 +1295,7 @@ public class StudioViewModelsTests
             return OnTelemetryChangedAsync?.Invoke(telemetry) ?? Task.CompletedTask;
         }
 
-        public Task StartAsync(
+        public async Task StartAsync(
             string sourceInput,
             AsciiRenderOptions? options = null,
             TimeSpan? startOffset = null,
@@ -962,7 +1307,10 @@ public class StudioViewModelsTests
                 Options = options.Normalized();
             }
 
-            return Task.CompletedTask;
+            if (OnStartAsync is not null)
+            {
+                await OnStartAsync(sourceInput, cancellationToken);
+            }
         }
 
         public Task PauseAsync()
@@ -1217,6 +1565,40 @@ public class StudioViewModelsTests
         {
             SetMutedCalls.Add(muted);
             return Task.FromResult<AudioPlayResult?>(new AudioPlayResult(Started: !muted, AutoplayBlocked: false));
+        }
+    }
+
+    private sealed class FakeYouTubeSearchService : IYouTubeSearchService
+    {
+        public bool IsConfigured { get; set; } = true;
+        public bool IsAvailable { get; set; } = true;
+        public YouTubeSearchResult? NextResult { get; set; }
+        public Exception? NextException { get; set; }
+        public Func<string, YouTubeSearchOptions?, CancellationToken, Task<YouTubeSearchResult>>? CustomSearchAsync { get; set; }
+        public List<(string Query, YouTubeSearchOptions? Options)> SearchCalls { get; } = [];
+
+        public Task<bool> IsAvailableAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(IsAvailable);
+
+        public Task<YouTubeSearchResult> SearchAsync(
+            string query,
+            YouTubeSearchOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            SearchCalls.Add((query, options));
+
+            if (CustomSearchAsync is not null)
+            {
+                return CustomSearchAsync(query, options, cancellationToken);
+            }
+
+            if (NextException is { } ex)
+            {
+                NextException = null;
+                return Task.FromException<YouTubeSearchResult>(ex);
+            }
+
+            return Task.FromResult(NextResult ?? YouTubeSearchResult.Empty(query));
         }
     }
 }

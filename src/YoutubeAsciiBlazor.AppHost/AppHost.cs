@@ -5,10 +5,15 @@ var mediaWorker = builder.AddDockerfile("mediaworker", "..", "YoutubeAsciiBlazor
     .WithHttpHealthCheck("/health")
     .WithOtlpExporter();
 
+var searchApi = builder.AddProject<Projects.YoutubeAsciiBlazor_SearchApi>("searchapi")
+    .WithHttpHealthCheck("/health");
+
 builder.AddProject<Projects.YoutubeAsciiBlazor>("webfrontend")
     .WithExternalHttpEndpoints()
     .WithHttpHealthCheck("/health")
     .WithReference(mediaWorker.GetEndpoint("http"))
-    .WaitFor(mediaWorker);
+    .WithReference(searchApi)
+    .WaitFor(mediaWorker)
+    .WaitFor(searchApi);
 
 builder.Build().Run();

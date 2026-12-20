@@ -12,18 +12,25 @@ namespace YoutubeAsciiBlazor.ViewModels;
 /// </summary>
 public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
 {
+    private const int MaxSearchCandidateAttempts = 3;
+
     private readonly IAsciiPlaybackSession _session;
+    private readonly IVideoSourceResolver _sourceResolver;
     private readonly IFfmpegFrameStream _ffmpegStream;
     private readonly IAsciiConverter _asciiConverter;
     private readonly IStudioBrowserInterop _browserInterop;
+    private readonly IYouTubeSearchService? _searchService;
     private readonly object _audioStateLock = new();
+    private readonly object _searchCtsLock = new();
 
     private ViewportSurfaces? _surfaces;
     private CancellationTokenSource? _copiedCts;
     private CancellationTokenSource? _optionsDebounceCts;
+    private CancellationTokenSource? _searchCts;
 
     private AsciiRenderOptions _options = new();
     private StreamTelemetry _telemetry = StreamTelemetry.Initial();
+    private SearchState _searchState = SearchState.Idle;
     private bool _hasFrame;
     private bool _isFfmpegAvailable = true;
     private bool _isCheckingFfmpeg = true;
@@ -48,18 +55,21 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
     /// <param name="ffmpegStream">FFmpeg frame stream service used for readiness checks.</param>
     /// <param name="asciiConverter">ASCII converter providing character ramps for monochrome rendering.</param>
     /// <param name="browserInterop">Browser JavaScript interop abstraction.</param>
+    /// <param name="searchService">Optional YouTube search service for handling keyword queries.</param>
     public StudioViewModel(
         IAsciiPlaybackSession session,
         IVideoSourceResolver sourceResolver,
         IFfmpegFrameStream ffmpegStream,
         IAsciiConverter asciiConverter,
-        IStudioBrowserInterop browserInterop)
+        IStudioBrowserInterop browserInterop,
+        IYouTubeSearchService? searchService = null)
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
-        ArgumentNullException.ThrowIfNull(sourceResolver);
+        _sourceResolver = sourceResolver ?? throw new ArgumentNullException(nameof(sourceResolver));
         _ffmpegStream = ffmpegStream ?? throw new ArgumentNullException(nameof(ffmpegStream));
         _asciiConverter = asciiConverter ?? throw new ArgumentNullException(nameof(asciiConverter));
         _browserInterop = browserInterop ?? throw new ArgumentNullException(nameof(browserInterop));
+        _searchService = searchService;
 
         SourceBar = new SourceBarViewModel(
             sourceResolver.DemoPresets,
@@ -99,6 +109,9 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
 
     /// <summary>Gets the latest playback telemetry snapshot.</summary>
     public StreamTelemetry Telemetry => _telemetry;
+
+    /// <summary>Gets the latest YouTube search state snapshot, including retained results for future results-list UI binding.</summary>
+    public SearchState SearchState => _searchState;
 
     /// <summary>Gets or sets the source URL entered in <see cref="SourceBar"/>.</summary>
     public string SourceUrl
@@ -207,9 +220,10 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
     }
 
     /// <summary>
-    /// Starts streaming the specified YouTube URL, video ID, direct stream URL, or demo URI.
+    /// Starts streaming the specified YouTube URL, video ID, direct stream URL, demo URI,
+    /// or executes a YouTube search query and auto-plays the first playable result.
     /// </summary>
-    /// <param name="input">Raw source input string.</param>
+    /// <param name="input">Raw source input or search query string.</param>
     public async Task StartStreamAsync(string input)
     {
         if (_disposed)
@@ -223,25 +237,68 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
+        ClassifiedSourceInput classified = SourceInputClassifier.Classify(trimmed);
+        if (classified.Kind == SourceInputKind.Empty)
+        {
+            return;
+        }
+
+        CancellationToken searchToken = ResetSearchCts();
         SourceBar.SetSourceUrlWithoutCallback(trimmed);
-        _hasFrame = false;
-        DisarmAudioGeneration();
-        await _browserInterop.StopAudioAsync();
-        await _browserInterop.UnlockAudioAsync();
-        await ClearViewportAsync();
-        RequestAudioArm();
-        SyncChildrenAndNotify();
-        await _session.StartAsync(trimmed, _options);
+
+        if (classified.IsSearch)
+        {
+            await SearchAndPlayAsync(classified.NormalizedValue, searchToken);
+            return;
+        }
+
+        _searchState = SearchState.Idle;
+        await StartConcreteSourceAsync(classified.NormalizedValue, searchToken);
+
+        // Ambiguous raw 11-char tokens (e.g. "lofi-hiphop") try direct YouTube video resolution first
+        // and fall back to YouTube search if resolution fails and search is configured.
+        if (classified.Kind == SourceInputKind.RawYouTubeVideoId &&
+            !_disposed &&
+            !searchToken.IsCancellationRequested &&
+            _session.Telemetry.Status == PlaybackStatus.Error &&
+            _searchService?.IsConfigured == true)
+        {
+            await SearchAndPlayAsync(classified.NormalizedValue, searchToken);
+        }
     }
 
     /// <summary>
-    /// Retries the currently entered or most recently attempted stream source.
+    /// Starts streaming a specific <see cref="YouTubeSearchItem"/> while retaining the active search results.
+    /// </summary>
+    /// <param name="item">Playable YouTube search result item to stream.</param>
+    public async Task PlaySearchResultAsync(YouTubeSearchItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        if (_disposed || !item.IsPlayableVideo)
+        {
+            return;
+        }
+
+        CancellationToken token = ResetSearchCts();
+        string targetUrl = ResolveSearchItemUrl(item);
+
+        _searchState = _searchState.HasResults && !string.IsNullOrWhiteSpace(_searchState.ActiveQuery)
+            ? SearchState.WithResults(_searchState.ActiveQuery, _searchState.Results, item, _searchState.NextPage)
+            : SearchState.Idle;
+
+        await StartConcreteSourceAsync(targetUrl, token);
+    }
+
+    /// <summary>
+    /// Retries the currently entered or most recently attempted stream source or search query.
     /// </summary>
     public async Task RetryStreamAsync()
     {
         string? target = !string.IsNullOrWhiteSpace(SourceBar.SourceUrl)
             ? SourceBar.SourceUrl
-            : _telemetry.CurrentVideo?.SourceInput;
+            : !string.IsNullOrWhiteSpace(_searchState.ActiveQuery)
+                ? _searchState.ActiveQuery
+                : _telemetry.CurrentVideo?.SourceInput;
 
         if (!string.IsNullOrWhiteSpace(target))
         {
@@ -254,7 +311,7 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
     /// </summary>
     public async Task TogglePlayPauseAsync()
     {
-        if (_disposed)
+        if (_disposed || _searchState.IsSearching)
         {
             return;
         }
@@ -273,6 +330,16 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
                 await _session.ResumeAsync();
                 break;
             case PlaybackStatus.Ended:
+                if (!string.IsNullOrWhiteSpace(_telemetry.CurrentVideo?.SourceInput))
+                {
+                    CancellationToken replayToken = ResetSearchCts();
+                    await StartConcreteSourceAsync(_telemetry.CurrentVideo.SourceInput, replayToken);
+                }
+                else if (!string.IsNullOrWhiteSpace(SourceBar.SourceUrl))
+                {
+                    await StartStreamAsync(SourceBar.SourceUrl);
+                }
+                break;
             case PlaybackStatus.Idle:
             case PlaybackStatus.Error:
                 if (!string.IsNullOrWhiteSpace(SourceBar.SourceUrl))
@@ -284,7 +351,7 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
     }
 
     /// <summary>
-    /// Stops the active stream, silences browser audio, and clears the ASCII viewport.
+    /// Stops the active stream (or cancels an in-flight search), silences browser audio, and clears the ASCII viewport.
     /// </summary>
     public async Task StopAsync()
     {
@@ -293,6 +360,8 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
+        CancelAndDisposeSearchCts();
+        _searchState = SearchState.Idle;
         DisarmAudioGeneration();
         await _browserInterop.StopAudioAsync();
         await _session.StopAsync();
@@ -779,7 +848,8 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
     {
         SourceBar.UpdateFfmpegStatus(_isFfmpegAvailable, _isCheckingFfmpeg);
         SourceBar.UpdateTelemetry(_telemetry);
-        Viewport.UpdateState(_telemetry, _options, _hasFrame);
+        SourceBar.UpdateSearchState(_searchState);
+        Viewport.UpdateState(_telemetry, _options, _hasFrame, _searchState);
         Hud.UpdateTelemetry(_telemetry);
         Controls.UpdateState(
             _options,
@@ -790,9 +860,244 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
             _copiedRecently,
             _isMuted,
             _volume,
-            _audioAutoplayBlocked);
+            _audioAutoplayBlocked,
+            _searchState.IsSearching);
 
         OnPropertyChanged(string.Empty);
+    }
+
+    private async Task StartConcreteSourceAsync(string sourceInput, CancellationToken cancellationToken)
+    {
+        _hasFrame = false;
+        DisarmAudioGeneration();
+        await _browserInterop.StopAudioAsync();
+        await _browserInterop.UnlockAudioAsync();
+        await ClearViewportAsync();
+        RequestAudioArm();
+        SyncChildrenAndNotify();
+
+        try
+        {
+            await _session.StartAsync(sourceInput, _options, cancellationToken: cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || _disposed)
+        {
+            // Superseded by another user action or disposal.
+        }
+    }
+
+    private async Task SearchAndPlayAsync(string query, CancellationToken cancellationToken)
+    {
+        if (_searchService is null || !_searchService.IsConfigured)
+        {
+            _hasFrame = false;
+            DisarmAudioGeneration();
+            await _browserInterop.StopAudioAsync();
+            await ClearViewportAsync();
+            await _session.StopAsync();
+
+            if (!_disposed && !cancellationToken.IsCancellationRequested)
+            {
+                _searchState = SearchState.Failed(
+                    query,
+                    "YouTube search requires the Search API service. Start via Aspire AppHost, configure SearchApi:BaseUrl, or paste a YouTube URL/video ID.");
+                SyncChildrenAndNotify();
+            }
+
+            return;
+        }
+
+        _hasFrame = false;
+        DisarmAudioGeneration();
+        await _browserInterop.StopAudioAsync();
+        await _browserInterop.UnlockAudioAsync();
+        await ClearViewportAsync();
+        await _session.StopAsync();
+
+        if (_disposed || cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        _searchState = SearchState.Searching(query);
+        SyncChildrenAndNotify();
+
+        YouTubeSearchResult searchResult;
+        try
+        {
+            searchResult = await _searchService.SearchAsync(
+                query,
+                new YouTubeSearchOptions(Limit: 10, Type: "video", ExcludeLive: false),
+                cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || _disposed)
+        {
+            return;
+        }
+        catch (YouTubeSearchException ex)
+        {
+            if (!_disposed && !cancellationToken.IsCancellationRequested)
+            {
+                _searchState = SearchState.Failed(query, ex.Message);
+                SyncChildrenAndNotify();
+            }
+
+            return;
+        }
+        catch (Exception ex)
+        {
+            if (!_disposed && !cancellationToken.IsCancellationRequested)
+            {
+                _searchState = SearchState.Failed(query, $"YouTube search failed: {ex.Message}");
+                SyncChildrenAndNotify();
+            }
+
+            return;
+        }
+
+        if (_disposed || cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        List<YouTubeSearchItem> candidates = SelectPlayableCandidates(searchResult.Items);
+        if (candidates.Count == 0)
+        {
+            _searchState = SearchState.Failed(
+                query,
+                $"No playable YouTube videos found for \"{query}\". Try different keywords or paste a YouTube URL.");
+            SyncChildrenAndNotify();
+            return;
+        }
+
+        int maxAttempts = Math.Min(candidates.Count, MaxSearchCandidateAttempts);
+        for (int i = 0; i < maxAttempts; i++)
+        {
+            if (_disposed || cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            YouTubeSearchItem candidate = candidates[i];
+            string targetUrl = ResolveSearchItemUrl(candidate);
+
+            _searchState = SearchState.WithResults(query, searchResult.Items, candidate, searchResult.NextPage);
+            _hasFrame = false;
+            DisarmAudioGeneration();
+            await _browserInterop.StopAudioAsync();
+            await ClearViewportAsync();
+            RequestAudioArm();
+            SyncChildrenAndNotify();
+
+            try
+            {
+                await _session.StartAsync(targetUrl, _options, cancellationToken: cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || _disposed)
+            {
+                return;
+            }
+
+            if (_disposed || cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (_session.Telemetry.Status != PlaybackStatus.Error)
+            {
+                return;
+            }
+        }
+    }
+
+    private List<YouTubeSearchItem> SelectPlayableCandidates(IReadOnlyList<YouTubeSearchItem> items)
+    {
+        var vodCandidates = new List<YouTubeSearchItem>();
+        var liveCandidates = new List<YouTubeSearchItem>();
+
+        foreach (YouTubeSearchItem item in items)
+        {
+            if (!item.IsPlayableVideo)
+            {
+                continue;
+            }
+
+            if (!SourceInputClassifier.IsValidYouTubeVideoId(item.Id) &&
+                _sourceResolver.TryExtractYouTubeVideoId(item.Url) is null)
+            {
+                continue;
+            }
+
+            if (item.IsLive)
+            {
+                liveCandidates.Add(item);
+            }
+            else
+            {
+                vodCandidates.Add(item);
+            }
+        }
+
+        vodCandidates.AddRange(liveCandidates);
+        return vodCandidates;
+    }
+
+    private static string ResolveSearchItemUrl(YouTubeSearchItem item)
+    {
+        return !string.IsNullOrWhiteSpace(item.Url)
+            ? item.Url
+            : $"https://www.youtube.com/watch?v={item.Id.Trim()}";
+    }
+
+    private CancellationToken ResetSearchCts()
+    {
+        var next = new CancellationTokenSource();
+        CancellationTokenSource? previous;
+        lock (_searchCtsLock)
+        {
+            previous = _searchCts;
+            _searchCts = next;
+        }
+
+        if (previous is not null)
+        {
+            try
+            {
+                previous.Cancel();
+            }
+            catch
+            {
+                // Ignore cancellation race
+            }
+
+            previous.Dispose();
+        }
+
+        return next.Token;
+    }
+
+    private void CancelAndDisposeSearchCts()
+    {
+        CancellationTokenSource? previous;
+        lock (_searchCtsLock)
+        {
+            previous = _searchCts;
+            _searchCts = null;
+        }
+
+        if (previous is not null)
+        {
+            try
+            {
+                previous.Cancel();
+            }
+            catch
+            {
+                // Ignore cancellation race
+            }
+
+            previous.Dispose();
+        }
     }
 
     private void DisarmAudioGeneration()
@@ -907,6 +1212,8 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
         _optionsDebounceCts?.Cancel();
         _optionsDebounceCts?.Dispose();
         _optionsDebounceCts = null;
+
+        CancelAndDisposeSearchCts();
 
         await _browserInterop.StopAudioAsync();
         await _browserInterop.UnregisterShortcutsAsync();

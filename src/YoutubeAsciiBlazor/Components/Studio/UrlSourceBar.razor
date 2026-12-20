@@ -11,8 +11,8 @@
                        class="source-input"
                        value="@ViewModel.SourceUrl"
                        @oninput="HandleInput"
-                       placeholder="Paste YouTube URL, 11-char video ID, direct video URL, or demo:// preset..."
-                       aria-label="YouTube URL or Video ID"
+                       placeholder="Search YouTube or paste URL, 11-char video ID, direct video URL, or demo:// preset..."
+                       aria-label="YouTube search query, URL, or Video ID"
                        spellcheck="false"
                        autocomplete="off" />
             </div>
@@ -20,14 +20,7 @@
             <button type="submit"
                     class="btn btn-primary"
                     disabled="@(!ViewModel.CanSubmit)">
-                @if (ViewModel.IsResolving)
-                {
-                    <span>Resolving...</span>
-                }
-                else
-                {
-                    <span>&#9654; Stream Live</span>
-                }
+                <span>@ViewModel.SubmitButtonLabel</span>
             </button>
         </form>
 

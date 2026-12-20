@@ -28,7 +28,7 @@
             <div class="viewport-overlay">
                 <pre class="splash-art">@ViewModel.SplashArt</pre>
                 <p class="splash-subtitle">
-                    Select a built-in FFmpeg demo preset or paste any YouTube URL above to stream live 20 FPS ASCII video.
+                    Search YouTube, select a built-in FFmpeg demo preset, or paste any YouTube URL above to stream live 20 FPS ASCII video.
                 </p>
                 <div class="shortcut-hints">
                     <span><span class="kbd">Space</span> Play / Pause</span>
@@ -42,8 +42,8 @@
         {
             <div class="viewport-overlay">
                 <div class="resolving-spinner" aria-hidden="true"></div>
-                <p class="resolving-title">RESOLVING VIDEO STREAM</p>
-                <p class="resolving-sub">Negotiating media source and warming up FFmpeg raw RGB24 pipeline...</p>
+                <p class="resolving-title">@ViewModel.ResolvingOverlayTitle</p>
+                <p class="resolving-sub">@ViewModel.ResolvingOverlaySubtitle</p>
             </div>
         }
         else if (ViewModel.ShowErrorOverlay)

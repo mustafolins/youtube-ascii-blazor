@@ -8,7 +8,8 @@ A real-time **.NET Aspire** + **Blazor Server** studio that streams YouTube vide
 - **Synchronized Live Audio Playback**: Streams YouTube and direct-URL audio in sync with ASCII video via a dedicated `/api/audio/{token}` server-side `ffmpeg` MP3 proxy (`audio/mpeg`), complete with live Mute/Unmute toggle, `0–100%` volume slider, `M` keyboard shortcut, seek/resume offset synchronization, and automatic browser autoplay-block recovery.
 - **Zero-Diff Direct Browser Rendering**: Pushes ASCII frames over SignalR directly into `window.asciiRenderer` (`<pre>` text node for monochrome phosphor themes, DPI-scaled HTML5 `<canvas>` for True Color RGB) — bypassing Blazor DOM diffing per frame.
 - **Clean `.razor` + `.razor.cs` Code-Behind Architecture**: Every Blazor page and studio component separates declarative Razor markup (`.razor`) from C# logic in partial code-behind classes (`.razor.cs`).
-- **YouTube, Direct URL & Instant Demo Modes**:
+- **YouTube Search, Direct URL & Instant Demo Modes**:
+  - Type any YouTube search query directly in the omnibox (e.g., `synthwave mix`, `bad apple`, or explicit `ytsearch:` / `search:` / `? ` prefix) to search via the Aspire `searchapi` sidecar (`YoutubeExplode`) and auto-play the top playable result (with full structured search results preserved in the API & ViewModel for a future results list UI).
   - Paste any YouTube URL (`watch?v=`, `youtu.be/`, `shorts/`, `embed/`, `live/`, `m.youtube.com`) or 11-character video ID (resolved via `YoutubeExplode`, with automatic `yt-dlp` fallback when installed).
   - Paste any direct HTTP/HTTPS video stream URL.
   - One-click built-in `ffmpeg` `lavfi` demos (`SMPTE Motion Test`, `Mandelbrot Zoom`, `Game of Life`, `RGB Color Waves`) that work offline with zero setup.
@@ -98,8 +99,9 @@ window.asciiRenderer         (<pre> direct textContent for Mono | <canvas> DPR g
 ### Project Layout
 
 - `aspire.config.json` — Aspire CLI AppHost configuration pointing to `src/YoutubeAsciiBlazor.AppHost`
-- `src/YoutubeAsciiBlazor.AppHost/` — .NET Aspire AppHost (`Aspire.AppHost.Sdk`) orchestrating the containerized `mediaworker` sidecar (`AddDockerfile`) and `webfrontend` with service discovery, `/health` checks, and OTLP telemetry
+- `src/YoutubeAsciiBlazor.AppHost/` — .NET Aspire AppHost (`Aspire.AppHost.Sdk`) orchestrating the containerized `mediaworker` sidecar (`AddDockerfile`), the .NET `searchapi` sidecar (`AddProject`), and `webfrontend` with service discovery, `/health` checks, and OTLP telemetry
 - `src/YoutubeAsciiBlazor.MediaWorker/` — Alpine .NET 10 container microservice with `ffmpeg` and `yt-dlp` baked in (`POST /frames`, `POST /audio`, `POST /resolve/ytdlp`, `GET /health`)
+- `src/YoutubeAsciiBlazor.SearchApi/` — pure .NET 10 Aspire search sidecar powered by `YoutubeExplode` (`GET /api/v1/search`, `GET /health`) returning normalized, future-proof search result payloads with caching, concurrency throttling, and RFC 9457 `ProblemDetails` errors
 - `src/YoutubeAsciiBlazor.ServiceDefaults/` — shared Aspire defaults (OpenTelemetry tracing/metrics/logging, health checks, service discovery, HTTP resilience)
 - `src/YoutubeAsciiBlazor/Models/AsciiModels.cs` — immutable records & enums (`AsciiRenderOptions`, `VideoInfo` with `AudioStreamUrl`/`HasAudio`, `AsciiFrame`, `StreamTelemetry`, `DemoPreset`)
 - `src/YoutubeAsciiBlazor/Services/` — `AsciiConverter`, `YouTubeVideoSourceResolver`, `RemoteMediaFrameStream`/`RemoteAudioTranscoder` (Aspire sidecar clients), `FfmpegFrameStream`/`LocalAudioTranscoder` (standalone fallbacks), `AudioStreamRegistry`, `AsciiPlaybackSession`, `YouTubeSampleCatalog`, `IStudioBrowserInterop`/`StudioBrowserInterop`

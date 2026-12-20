@@ -49,6 +49,7 @@ public sealed class ControlDeckViewModel(
     private bool _isMuted;
     private int _volume = 80;
     private bool _audioAutoplayBlocked;
+    private bool _isSearching;
 
     /// <summary>Gets the active rendering options.</summary>
     public AsciiRenderOptions Options => _options;
@@ -77,6 +78,9 @@ public sealed class ControlDeckViewModel(
     /// <summary>Gets a value indicating whether browser autoplay policy blocked audio start.</summary>
     public bool AudioAutoplayBlocked => _audioAutoplayBlocked;
 
+    /// <summary>Gets a value indicating whether a YouTube search request is currently running.</summary>
+    public bool IsSearching => _isSearching;
+
     /// <summary>Gets a value indicating whether playback is currently streaming.</summary>
     public bool IsStreaming => _telemetry.Status == PlaybackStatus.Streaming;
 
@@ -85,11 +89,12 @@ public sealed class ControlDeckViewModel(
 
     /// <summary>Gets a value indicating whether the play/pause transport button is enabled.</summary>
     public bool CanTogglePlayPause =>
-        _telemetry.Status is PlaybackStatus.Streaming or PlaybackStatus.Paused or PlaybackStatus.Ended
-        || (_telemetry.Status == PlaybackStatus.Idle && _hasSourceUrl);
+        !_isSearching &&
+        (_telemetry.Status is PlaybackStatus.Streaming or PlaybackStatus.Paused or PlaybackStatus.Ended
+        || (_telemetry.Status == PlaybackStatus.Idle && _hasSourceUrl));
 
     /// <summary>Gets a value indicating whether the Stop button is enabled.</summary>
-    public bool CanStop => _telemetry.Status != PlaybackStatus.Idle;
+    public bool CanStop => _isSearching || _telemetry.Status != PlaybackStatus.Idle;
 
     /// <summary>Gets a value indicating whether an active video metadata source is loaded.</summary>
     public bool HasActiveSource => _telemetry.CurrentVideo is not null;
@@ -277,6 +282,7 @@ public sealed class ControlDeckViewModel(
     /// <param name="isMuted">Whether audio is muted.</param>
     /// <param name="volume">Current volume percentage (0–100).</param>
     /// <param name="audioAutoplayBlocked">Whether browser autoplay policy blocked audio start.</param>
+    /// <param name="isSearching">Whether a YouTube search request is currently running.</param>
     public void UpdateState(
         AsciiRenderOptions options,
         StreamTelemetry telemetry,
@@ -286,7 +292,8 @@ public sealed class ControlDeckViewModel(
         bool copiedRecently,
         bool isMuted,
         int volume,
-        bool audioAutoplayBlocked)
+        bool audioAutoplayBlocked,
+        bool isSearching = false)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(telemetry);
@@ -300,6 +307,7 @@ public sealed class ControlDeckViewModel(
         _isMuted = isMuted;
         _volume = volume;
         _audioAutoplayBlocked = audioAutoplayBlocked;
+        _isSearching = isSearching;
         OnPropertyChanged(string.Empty);
     }
 
