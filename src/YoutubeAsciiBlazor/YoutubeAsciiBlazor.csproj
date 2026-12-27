@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\YoutubeAsciiBlazor.ServiceDefaults\YoutubeAsciiBlazor.ServiceDefaults.csproj" />
+    <InternalsVisibleTo Include="YoutubeAsciiBlazor.Tests" />
   </ItemGroup>
 
   <ItemGroup>

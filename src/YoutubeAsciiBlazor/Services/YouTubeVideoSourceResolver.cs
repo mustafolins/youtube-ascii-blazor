@@ -332,7 +332,7 @@ public sealed partial class YouTubeVideoSourceResolver : IVideoSourceResolver
             primaryError);
     }
 
-    private async Task<VideoInfo?> TryResolveWithYtDlpAsync(
+    internal async Task<VideoInfo?> TryResolveWithYtDlpAsync(
         string originalInput,
         string videoId,
         CancellationToken cancellationToken)
