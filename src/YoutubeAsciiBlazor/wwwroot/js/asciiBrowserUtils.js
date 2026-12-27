@@ -9,22 +9,52 @@
 
     let shortcutDotNetRef = null;
     let shortcutHandler = null;
+    let fullscreenChangeHandler = null;
+    let escapeSyncTimer = null;
+
+    function isFullscreenActive() {
+        return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    }
+
+    function clearEscapeSyncTimer() {
+        if (escapeSyncTimer !== null) {
+            clearTimeout(escapeSyncTimer);
+            escapeSyncTimer = null;
+        }
+    }
+
+    function notifyFullscreenState() {
+        if (!shortcutDotNetRef) return;
+        shortcutDotNetRef
+            .invokeMethodAsync('HandleFullscreenChangedAsync', isFullscreenActive())
+            .catch(() => {});
+    }
 
     async function toggleFullscreen(element) {
         if (!element) return false;
         try {
-            if (document.fullscreenElement) {
-                await document.exitFullscreen();
-                return false;
+            if (isFullscreenActive()) {
+                if (document.exitFullscreen) {
+                    await document.exitFullscreen();
+                    return false;
+                }
+                if (document.webkitExitFullscreen) {
+                    await document.webkitExitFullscreen();
+                    return false;
+                }
             }
             if (element.requestFullscreen) {
                 await element.requestFullscreen();
                 return true;
             }
+            if (element.webkitRequestFullscreen) {
+                await element.webkitRequestFullscreen();
+                return true;
+            }
         } catch {
             // Fullscreen may be blocked by browser policy.
         }
-        return Boolean(document.fullscreenElement);
+        return isFullscreenActive();
     }
 
     async function copyText(text) {
@@ -80,9 +110,15 @@
     }
 
     function unregisterShortcuts() {
+        clearEscapeSyncTimer();
         if (shortcutHandler) {
             window.removeEventListener('keydown', shortcutHandler);
             shortcutHandler = null;
+        }
+        if (fullscreenChangeHandler) {
+            document.removeEventListener('fullscreenchange', fullscreenChangeHandler);
+            document.removeEventListener('webkitfullscreenchange', fullscreenChangeHandler);
+            fullscreenChangeHandler = null;
         }
         shortcutDotNetRef = null;
     }
@@ -92,8 +128,27 @@
         if (!dotNetRef) return;
 
         shortcutDotNetRef = dotNetRef;
+        fullscreenChangeHandler = () => {
+            clearEscapeSyncTimer();
+            notifyFullscreenState();
+        };
+        document.addEventListener('fullscreenchange', fullscreenChangeHandler);
+        document.addEventListener('webkitfullscreenchange', fullscreenChangeHandler);
+
         shortcutHandler = (e) => {
             if (!shortcutDotNetRef) return;
+
+            if (e.key === 'Escape' && isFullscreenActive()) {
+                // Do not preventDefault: let the browser exit fullscreen natively,
+                // then re-sync state on the next tick in case fullscreenchange is skipped.
+                clearEscapeSyncTimer();
+                escapeSyncTimer = setTimeout(() => {
+                    escapeSyncTimer = null;
+                    notifyFullscreenState();
+                }, 0);
+                return;
+            }
+
             if (e.ctrlKey || e.metaKey || e.altKey) return;
             if (isEditableTarget(e.target)) return;
 

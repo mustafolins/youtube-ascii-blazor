@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -10,7 +9,7 @@ using YoutubeExplode.Videos.Streams;
 namespace YoutubeAsciiBlazor.Services;
 
 /// <summary>
-/// Resolves YouTube URLs/IDs via <c>YoutubeExplode</c> (with optional <c>yt-dlp</c> CLI fallback),
+/// Resolves YouTube URLs/IDs via <c>YoutubeExplode</c> (with <c>yt-dlp</c> fallback via the Aspire <c>mediaworker</c> service),
 /// direct HTTP(S) video URLs, and built-in procedural FFmpeg <c>lavfi</c> demo presets.
 /// </summary>
 public sealed partial class YouTubeVideoSourceResolver : IVideoSourceResolver
@@ -338,20 +337,15 @@ public sealed partial class YouTubeVideoSourceResolver : IVideoSourceResolver
         string videoId,
         CancellationToken cancellationToken)
     {
+        if (_httpClientFactory is null)
+        {
+            return null;
+        }
+
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(20));
 
-        string? stdout = null;
-        if (_httpClientFactory is not null)
-        {
-            stdout = await TryFetchRemoteYtDlpJsonAsync(videoId, timeoutCts.Token).ConfigureAwait(false);
-        }
-
-        if (string.IsNullOrWhiteSpace(stdout))
-        {
-            stdout = await TryFetchLocalYtDlpJsonAsync(videoId, timeoutCts.Token).ConfigureAwait(false);
-        }
-
+        string? stdout = await TryFetchRemoteYtDlpJsonAsync(videoId, timeoutCts.Token).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(stdout))
         {
             return null;
@@ -519,78 +513,6 @@ public sealed partial class YouTubeVideoSourceResolver : IVideoSourceResolver
         {
             _logger?.LogDebug(ex, "Remote mediaworker yt-dlp fallback failed for video {VideoId}.", videoId);
             return null;
-        }
-    }
-
-    private async Task<string?> TryFetchLocalYtDlpJsonAsync(string videoId, CancellationToken cancellationToken)
-    {
-        var psi = new ProcessStartInfo("yt-dlp")
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-
-        psi.ArgumentList.Add("--no-playlist");
-        psi.ArgumentList.Add("--no-warnings");
-        psi.ArgumentList.Add("-f");
-        psi.ArgumentList.Add("bestvideo[height<=480][height>=144]+bestaudio[ext=m4a]/bestvideo[height<=480][height>=144]+bestaudio/best[height<=480]/worst");
-        psi.ArgumentList.Add("-J");
-        psi.ArgumentList.Add($"https://www.youtube.com/watch?v={videoId}");
-
-        Process? process = null;
-        try
-        {
-            process = Process.Start(psi);
-            if (process is null)
-            {
-                return null;
-            }
-
-            Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-            Task<string> stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
-
-            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-
-            string stdout = await stdoutTask.ConfigureAwait(false);
-            string stderr = await stderrTask.ConfigureAwait(false);
-
-            if (process.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
-            {
-                _logger?.LogWarning("Local yt-dlp fallback exited with code {ExitCode}: {Stderr}", process.ExitCode, stderr.Trim());
-                return null;
-            }
-
-            return stdout;
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger?.LogDebug(ex, "Local yt-dlp fallback unavailable or failed for video {VideoId}.", videoId);
-            return null;
-        }
-        finally
-        {
-            if (process is not null)
-            {
-                try
-                {
-                    if (!process.HasExited)
-                    {
-                        process.Kill(entireProcessTree: true);
-                    }
-                }
-                catch
-                {
-                    // Ignore process kill race
-                }
-
-                process.Dispose();
-            }
         }
     }
 

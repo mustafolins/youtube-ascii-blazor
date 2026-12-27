@@ -12,8 +12,7 @@ public static class SearchApiDefaults
 }
 
 /// <summary>
-/// Searches YouTube for videos and related entities via either the Aspire <c>searchapi</c> sidecar
-/// or an in-process standalone fallback.
+/// Searches YouTube for videos and related entities via the Aspire <c>searchapi</c> sidecar.
 /// </summary>
 public interface IYouTubeSearchService
 {

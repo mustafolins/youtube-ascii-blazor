@@ -10,7 +10,7 @@ A real-time **.NET Aspire** + **Blazor Server** studio that streams YouTube vide
 - **Clean `.razor` + `.razor.cs` Code-Behind Architecture**: Every Blazor page and studio component separates declarative Razor markup (`.razor`) from C# logic in partial code-behind classes (`.razor.cs`).
 - **YouTube Search, Direct URL & Instant Demo Modes**:
   - Type any YouTube search query directly in the omnibox (e.g., `synthwave mix`, `bad apple`, or explicit `ytsearch:` / `search:` / `? ` prefix) to search via the Aspire `searchapi` sidecar (`YoutubeExplode`) and auto-play the top playable result (with full structured search results preserved in the API & ViewModel for a future results list UI).
-  - Paste any YouTube URL (`watch?v=`, `youtu.be/`, `shorts/`, `embed/`, `live/`, `m.youtube.com`) or 11-character video ID (resolved via `YoutubeExplode`, with automatic `yt-dlp` fallback when installed).
+  - Paste any YouTube URL (`watch?v=`, `youtu.be/`, `shorts/`, `embed/`, `live/`, `m.youtube.com`) or 11-character video ID (resolved via `YoutubeExplode`, with automatic containerized `yt-dlp` fallback via the Aspire `mediaworker` sidecar).
   - Paste any direct HTTP/HTTPS video stream URL.
   - One-click built-in `ffmpeg` `lavfi` demos (`SMPTE Motion Test`, `Mandelbrot Zoom`, `Game of Life`, `RGB Color Waves`) that work offline with zero setup.
 - **5 Character Ramps**: `Standard` (` .:-=+*#%@`), `Detailed` (70-character classic ramp), `Blocks` (` ░▒▓█`), `Matrix` (` .:01`), and `Minimal` (` .+*#`).
@@ -22,8 +22,8 @@ A real-time **.NET Aspire** + **Blazor Server** studio that streams YouTube vide
 
 - **[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)**
 - **[Aspire CLI](https://aspire.dev/)** (`dotnet tool install -g Aspire.Cli` or `curl -sSL https://aspire.dev/install.sh | bash`)
-- **[Docker](https://www.docker.com/) or [Podman](https://podman.io/)** — Aspire builds and runs the containerized `mediaworker` sidecar with `ffmpeg` and `yt-dlp` pre-installed, so **no local `ffmpeg` or `yt-dlp` install is required** when running via Aspire!
-- *(Standalone fallback only)*: If you run `dotnet run --project src/YoutubeAsciiBlazor` without Aspire, `ffmpeg` on `PATH` is used automatically.
+- **[Docker](https://www.docker.com/) or [Podman](https://podman.io/)** — Aspire builds and runs the containerized `mediaworker` sidecar with `ffmpeg` and `yt-dlp` pre-installed, so **no local `ffmpeg` or `yt-dlp` install is required**.
+- **[Node.js](https://nodejs.org/)** *(optional, for JavaScript unit tests)* — required to run the Jest test suite via `npm test`.
 
 Verify tools are available:
 
@@ -34,7 +34,7 @@ aspire --version
 
 ## Quick Start (Aspire)
 
-Launch the full Aspire AppHost + Dashboard + Blazor Server app:
+This application is strictly Aspire-orchestrated (`webfrontend` delegates media transcoding to the containerized `mediaworker` sidecar and YouTube search to the `searchapi` sidecar). Launch the full Aspire AppHost + Dashboard + services:
 
 ```bash
 aspire run
@@ -49,18 +49,27 @@ aspire describe
 aspire stop
 ```
 
-Open the Aspire Dashboard URL printed in the terminal to view live logs, `/health` status (including `ffmpeg` availability), and real-time OpenTelemetry ASCII metrics (`ascii.frames.rendered`, `ascii.frames.dropped`, `ascii.frame.conversion_ms`), and click the `webfrontend` endpoint to open the ASCII Studio.
+Open the Aspire Dashboard URL printed in the terminal to view live logs, `/health` status (including `mediaworker` FFmpeg and `searchapi` availability), and real-time OpenTelemetry ASCII metrics (`ascii.frames.rendered`, `ascii.frames.dropped`, `ascii.frame.conversion_ms`), and click the `webfrontend` endpoint to open the ASCII Studio.
 
-You can also run the Blazor Server project standalone:
+### Running Tests
 
-```bash
-dotnet run --project src/YoutubeAsciiBlazor
-```
-
-Run the automated unit & real `ffmpeg` integration test suite:
+Run the .NET xUnit test suite:
 
 ```bash
 dotnet test
+```
+
+Run the JavaScript Jest unit test suite from the repository root:
+
+```bash
+npm install
+npm test
+```
+
+Or run with coverage reporting:
+
+```bash
+npm run test:coverage
 ```
 
 ## Keyboard Shortcuts
@@ -80,12 +89,12 @@ Shortcuts work whenever focus is outside text inputs/selects:
 YouTube URL / Direct URL / demo://*
         │
         ▼
-YouTubeVideoSourceResolver   (YoutubeExplode -> yt-dlp fallback -> DirectUrl / DemoLavfi)
+YouTubeVideoSourceResolver   (YoutubeExplode -> mediaworker yt-dlp -> DirectUrl / DemoLavfi)
         │  VideoInfo (video stream + optional audio stream URL)
         ├──────────────────────────────────────────────────────┐
         ▼                                                      ▼
-FfmpegFrameStream            (ffmpeg -re raw rgb24 pipe)  AudioStreamRegistry + GET /api/audio/{token}
-        │  IAsyncEnumerable<RawVideoFrame>                     │  ffmpeg MP3 pipe (audio/mpeg, ?t=offset)
+RemoteMediaFrameStream       (mediaworker /frames rgb24)  AudioStreamRegistry + GET /api/audio/{token}
+        │  IAsyncEnumerable<RawVideoFrame>                     │  RemoteAudioTranscoder -> mediaworker /audio (MP3)
         ▼                                                      ▼
 AsciiConverter               (Span Rec.709 luma, 5 ramps) window.asciiAudio (<audio> volume/mute/seek sync)
         │  AsciiFrame
@@ -104,13 +113,14 @@ window.asciiRenderer         (<pre> direct textContent for Mono | <canvas> DPR g
 - `src/YoutubeAsciiBlazor.SearchApi/` — pure .NET 10 Aspire search sidecar powered by `YoutubeExplode` (`GET /api/v1/search`, `GET /health`) returning normalized, future-proof search result payloads with caching, concurrency throttling, and RFC 9457 `ProblemDetails` errors
 - `src/YoutubeAsciiBlazor.ServiceDefaults/` — shared Aspire defaults (OpenTelemetry tracing/metrics/logging, health checks, service discovery, HTTP resilience)
 - `src/YoutubeAsciiBlazor/Models/AsciiModels.cs` — immutable records & enums (`AsciiRenderOptions`, `VideoInfo` with `AudioStreamUrl`/`HasAudio`, `AsciiFrame`, `StreamTelemetry`, `DemoPreset`)
-- `src/YoutubeAsciiBlazor/Services/` — `AsciiConverter`, `YouTubeVideoSourceResolver`, `RemoteMediaFrameStream`/`RemoteAudioTranscoder` (Aspire sidecar clients), `FfmpegFrameStream`/`LocalAudioTranscoder` (standalone fallbacks), `AudioStreamRegistry`, `AsciiPlaybackSession`, `YouTubeSampleCatalog`, `IStudioBrowserInterop`/`StudioBrowserInterop`
+- `src/YoutubeAsciiBlazor/Services/` — `AsciiConverter`, `YouTubeVideoSourceResolver`, `RemoteMediaFrameStream`/`RemoteAudioTranscoder` (Aspire `mediaworker` sidecar clients), `RemoteYouTubeSearchClient` (Aspire `searchapi` sidecar client), `SourceInputClassifier`, `AudioStreamRegistry`, `AsciiPlaybackSession`, `YouTubeSampleCatalog`, `IStudioBrowserInterop`/`StudioBrowserInterop`
 - `src/YoutubeAsciiBlazor/ViewModels/` — MVVM presentation layer (`ViewModelBase`, scoped `StudioViewModel`, `SourceBarViewModel`, `ViewportViewModel`, `StreamHudViewModel`, `ControlDeckViewModel`) decoupling UI state, derived display properties, audio-generation sync, and commands from Razor views
-- `src/YoutubeAsciiBlazor/Program.cs` — Blazor Server host, DI registration, Aspire health checks, and `GET /api/audio/{token}` streaming proxy endpoint
+- `src/YoutubeAsciiBlazor/Program.cs` — Blazor Server host, Aspire service discovery & DI registration, health checks, and `GET /api/audio/{token}` streaming proxy endpoint
 - `src/YoutubeAsciiBlazor/Components/Pages/` — thin `Home.razor` + `Home.razor.cs` view binding to `StudioViewModel`
 - `src/YoutubeAsciiBlazor/Components/Studio/` — thin `.razor` + `.razor.cs` views (`UrlSourceBar`, `AsciiViewport`, `StreamHud`, `ControlDeck`) bound to their respective child ViewModels
-- `src/YoutubeAsciiBlazor/wwwroot/js/asciiRenderer.js` — high-FPS `<pre>` & `<canvas>` renderer, `window.asciiAudio` controller, and keyboard shortcuts (`Space`, `M`, `F`, `C`)
-- `tests/YoutubeAsciiBlazor.Tests/` — xUnit unit tests (`StudioViewModelsTests`, `AudioStreamRegistryTests`, `VideoSourceResolverTests`, `AsciiConverterTests`, `YouTubeSampleCatalogTests`, `RemoteMediaWorkerClientTests`, `MediaWorkerTests`) and live `ffmpeg` integration tests
+- `src/YoutubeAsciiBlazor/wwwroot/js/` — modular browser rendering, audio, and shortcut scripts (`asciiCore.js`, `asciiGlyphAtlas.js`, `asciiWebGLRenderer.js`, `asciiCanvas2DRenderer.js`, `asciiMonoRenderer.js`, `asciiBrowserUtils.js`, `asciiAudio.js`, `asciiRenderer.js`)
+- `tests/YoutubeAsciiBlazor.Tests/` — xUnit unit tests (`StudioViewModelsTests`, `AudioStreamRegistryTests`, `VideoSourceResolverTests`, `AsciiConverterTests`, `YouTubeSampleCatalogTests`, `SourceInputClassifierTests`, `RemoteMediaWorkerClientTests`, `RemoteYouTubeSearchClientTests`, `MediaWorkerTests`, `SearchApiTests`)
+- `tests/js/` — Jest unit tests covering all browser JavaScript modules under `src/YoutubeAsciiBlazor/wwwroot/js/`
 
 ## License
 

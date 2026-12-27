@@ -52,6 +52,22 @@ public partial class Home : IAsyncDisposable
         return _disposed ? Task.CompletedTask : ViewModel.HandleShortcutAsync(action);
     }
 
+    /// <summary>
+    /// Handles browser fullscreen state change notifications dispatched from <c>window.asciiRenderer</c>
+    /// (for example, when exiting fullscreen via Escape or browser UI controls).
+    /// </summary>
+    /// <param name="isFullscreen"><see langword="true"/> if the document is currently in fullscreen mode; otherwise <see langword="false"/>.</param>
+    [JSInvokable]
+    public Task HandleFullscreenChangedAsync(bool isFullscreen)
+    {
+        if (!_disposed)
+        {
+            ViewModel.HandleFullscreenChanged(isFullscreen);
+        }
+
+        return Task.CompletedTask;
+    }
+
     private void HandleViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (_disposed)

@@ -919,6 +919,63 @@ public class StudioViewModelsTests
     }
 
     [Fact]
+    public async Task Studio_HandleFullscreenChanged_SyncsExternalFullscreenExitAndEntry()
+    {
+        var (vm, _, _, _, _, interop) = CreateStudio();
+        await using var _ = vm;
+
+        await vm.InitializeAsync();
+        Assert.False(vm.IsFullscreen);
+        Assert.False(vm.Controls.IsFullscreen);
+        Assert.Equal("Fullscreen", vm.Controls.FullscreenButtonLabel);
+
+        // Enter fullscreen via toggle
+        interop.FullscreenResult = true;
+        await vm.ToggleFullscreenAsync();
+        Assert.True(vm.IsFullscreen);
+        Assert.True(vm.Controls.IsFullscreen);
+        Assert.Equal("Exit Fullscreen", vm.Controls.FullscreenButtonLabel);
+
+        int propertyChangedCount = 0;
+        vm.PropertyChanged += (_, _) => propertyChangedCount++;
+
+        // External fullscreen exit (e.g., Escape key or browser UI) syncs button label back to "Fullscreen"
+        vm.HandleFullscreenChanged(false);
+        Assert.False(vm.IsFullscreen);
+        Assert.False(vm.Controls.IsFullscreen);
+        Assert.Equal("Fullscreen", vm.Controls.FullscreenButtonLabel);
+        Assert.Equal(1, propertyChangedCount);
+
+        // Duplicate notification with unchanged state is a no-op
+        vm.HandleFullscreenChanged(false);
+        Assert.Equal(1, propertyChangedCount);
+
+        // External fullscreen entry updates button label to "Exit Fullscreen"
+        vm.HandleFullscreenChanged(true);
+        Assert.True(vm.IsFullscreen);
+        Assert.True(vm.Controls.IsFullscreen);
+        Assert.Equal("Exit Fullscreen", vm.Controls.FullscreenButtonLabel);
+        Assert.Equal(2, propertyChangedCount);
+    }
+
+    [Fact]
+    public async Task Studio_HandleFullscreenChanged_IgnoredAfterDispose()
+    {
+        var (vm, _, _, _, _, _) = CreateStudio();
+        await vm.InitializeAsync();
+
+        int propertyChangedCount = 0;
+        vm.PropertyChanged += (_, _) => propertyChangedCount++;
+
+        await vm.DisposeAsync();
+
+        vm.HandleFullscreenChanged(true);
+        Assert.False(vm.IsFullscreen);
+        Assert.Equal("Fullscreen", vm.Controls.FullscreenButtonLabel);
+        Assert.Equal(0, propertyChangedCount);
+    }
+
+    [Fact]
     public async Task Studio_UpdateOptionsAsync_RepaintsVisualChangesImmediatelyAndDebouncesPipelineChanges()
     {
         var (vm, session, _, _, _, interop) = CreateStudio();

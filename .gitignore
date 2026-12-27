@@ -11,6 +11,8 @@ obj/
 *.DotSettings.user
 TestResults/
 coverage*.xml
+coverage/
+node_modules/
 *.log
 .DS_Store
 Thumbs.db

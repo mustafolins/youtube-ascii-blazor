@@ -208,9 +208,9 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
     }
 
     /// <summary>
-    /// Registers browser keyboard shortcuts targeting the provided .NET callback object.
+    /// Registers browser keyboard shortcuts and fullscreen change listeners targeting the provided .NET callback object.
     /// </summary>
-    /// <typeparam name="T">Callback object type exposing <c>HandleShortcutAsync</c>.</typeparam>
+    /// <typeparam name="T">Callback object type exposing <c>HandleShortcutAsync</c> and <c>HandleFullscreenChangedAsync</c>.</typeparam>
     /// <param name="dotNetRef">Callback reference for JS interop.</param>
     public Task RegisterShortcutsAsync<T>(DotNetObjectReference<T> dotNetRef) where T : class
     {
@@ -623,6 +623,22 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
         }
 
         _isFullscreen = await _browserInterop.ToggleFullscreenAsync(surfaces.ViewportContainer);
+        SyncChildrenAndNotify();
+    }
+
+    /// <summary>
+    /// Synchronizes fullscreen state from browser <c>fullscreenchange</c> notifications
+    /// (such as exiting fullscreen via Escape or browser UI controls).
+    /// </summary>
+    /// <param name="isFullscreen"><see langword="true"/> if fullscreen mode is active; otherwise <see langword="false"/>.</param>
+    public void HandleFullscreenChanged(bool isFullscreen)
+    {
+        if (_disposed || _isFullscreen == isFullscreen)
+        {
+            return;
+        }
+
+        _isFullscreen = isFullscreen;
         SyncChildrenAndNotify();
     }
 
