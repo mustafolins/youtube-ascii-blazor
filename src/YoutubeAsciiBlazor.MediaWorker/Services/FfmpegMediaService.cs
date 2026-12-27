@@ -37,8 +37,14 @@ public sealed class FfmpegMediaService : IFfmpegMediaService
     private const double MinSeekOffsetSeconds = 0.05;
     private const int AudioStreamBufferSize = 16384;
 
+    private static readonly TimeSpan DefaultProbeTimeout = TimeSpan.FromSeconds(3);
+
+    private readonly string _ffmpegExecutable;
     private readonly ILogger<FfmpegMediaService>? _logger;
     private readonly string _configuredHardwareAcceleration;
+    private readonly Func<bool> _hasNvidiaDevice;
+    private readonly Func<bool> _hasVaapiDevice;
+    private readonly TimeSpan _probeTimeout;
     private readonly SemaphoreSlim _hwAccelProbeLock = new(1, 1);
     private bool _hwAccelProbed;
     private string? _detectedHardwareAcceleration;
@@ -51,10 +57,32 @@ public sealed class FfmpegMediaService : IFfmpegMediaService
     public FfmpegMediaService(
         ILogger<FfmpegMediaService>? logger = null,
         IOptions<FfmpegWorkerOptions>? options = null)
+        : this("ffmpeg", logger, options)
     {
+    }
+
+    internal FfmpegMediaService(
+        string ffmpegExecutable,
+        ILogger<FfmpegMediaService>? logger = null,
+        IOptions<FfmpegWorkerOptions>? options = null,
+        Func<bool>? hasNvidiaDevice = null,
+        Func<bool>? hasVaapiDevice = null,
+        TimeSpan? probeTimeout = null)
+    {
+        _ffmpegExecutable = ffmpegExecutable;
         _logger = logger;
         _configuredHardwareAcceleration = NormalizeConfiguredMode(options?.Value.HardwareAcceleration);
+        _hasNvidiaDevice = hasNvidiaDevice ?? DefaultHasNvidiaDevice;
+        _hasVaapiDevice = hasVaapiDevice ?? DefaultHasVaapiDevice;
+        _probeTimeout = probeTimeout ?? DefaultProbeTimeout;
     }
+
+    private static bool DefaultHasNvidiaDevice() =>
+        OperatingSystem.IsWindows() ||
+        (OperatingSystem.IsLinux() && File.Exists("/dev/nvidia0"));
+
+    private static bool DefaultHasVaapiDevice() =>
+        OperatingSystem.IsLinux() && File.Exists("/dev/dri/renderD128");
 
     /// <summary>
     /// Builds the ordered FFmpeg CLI argument list for streaming scaled raw RGB24 video frames.
@@ -322,7 +350,7 @@ public sealed class FfmpegMediaService : IFfmpegMediaService
         bool inspectExitOnZeroBytes,
         CancellationToken cancellationToken)
     {
-        var psi = new ProcessStartInfo("ffmpeg")
+        var psi = new ProcessStartInfo(_ffmpegExecutable)
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -455,9 +483,9 @@ public sealed class FfmpegMediaService : IFfmpegMediaService
     private async Task<string?> ProbeBestHwAccelAsync(CancellationToken cancellationToken)
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(3));
+        timeoutCts.CancelAfter(_probeTimeout);
 
-        var psi = new ProcessStartInfo("ffmpeg")
+        var psi = new ProcessStartInfo(_ffmpegExecutable)
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -488,9 +516,8 @@ public sealed class FfmpegMediaService : IFfmpegMediaService
             string output = await stdoutTask.ConfigureAwait(false);
             _ = await DrainStderrAsync(stderrTask).ConfigureAwait(false);
 
-            bool hasNvidiaDevice = OperatingSystem.IsWindows() ||
-                                   (OperatingSystem.IsLinux() && File.Exists("/dev/nvidia0"));
-            bool hasVaapiDevice = OperatingSystem.IsLinux() && File.Exists("/dev/dri/renderD128");
+            bool hasNvidiaDevice = _hasNvidiaDevice();
+            bool hasVaapiDevice = _hasVaapiDevice();
 
             return ParseBestHwAccel(output, hasNvidiaDevice, hasVaapiDevice);
         }

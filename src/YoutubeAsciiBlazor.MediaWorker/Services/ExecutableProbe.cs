@@ -8,7 +8,21 @@ namespace YoutubeAsciiBlazor.MediaWorker.Services;
 /// </summary>
 public sealed class ExecutableProbe : IExecutableProbe
 {
-    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan DefaultProbeTimeout = TimeSpan.FromSeconds(5);
+    private readonly TimeSpan _probeTimeout;
+
+    /// <summary>
+    /// Initializes a new <see cref="ExecutableProbe"/> with the default 5-second timeout.
+    /// </summary>
+    public ExecutableProbe()
+        : this(DefaultProbeTimeout)
+    {
+    }
+
+    internal ExecutableProbe(TimeSpan probeTimeout)
+    {
+        _probeTimeout = probeTimeout;
+    }
 
     /// <inheritdoc />
     public async Task<bool> IsAvailableAsync(
@@ -20,7 +34,7 @@ public sealed class ExecutableProbe : IExecutableProbe
         ArgumentException.ThrowIfNullOrWhiteSpace(versionArgument);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(ProbeTimeout);
+        timeoutCts.CancelAfter(_probeTimeout);
 
         var psi = new ProcessStartInfo(executable)
         {

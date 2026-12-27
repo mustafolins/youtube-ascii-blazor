@@ -17,7 +17,11 @@ builder.Services.AddHealthChecks()
 
 var app = builder.Build();
 
-app.MapHealthChecks("/health");
+if (!app.Environment.IsDevelopment())
+{
+    app.MapHealthChecks("/health");
+}
+
 app.MapDefaultEndpoints();
 app.MapControllers();
 

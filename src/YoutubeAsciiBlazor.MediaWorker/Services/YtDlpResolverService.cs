@@ -9,9 +9,11 @@ namespace YoutubeAsciiBlazor.MediaWorker.Services;
 /// </summary>
 public sealed partial class YtDlpResolverService : IYtDlpResolverService
 {
-    private static readonly TimeSpan ResolveTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan DefaultResolveTimeout = TimeSpan.FromSeconds(20);
     private const string FormatSelector = "bestvideo[height<=480][height>=144]+bestaudio/best[height<=480]/worst";
 
+    private readonly string _executablePath;
+    private readonly TimeSpan _resolveTimeout;
     private readonly ILogger<YtDlpResolverService>? _logger;
 
     /// <summary>
@@ -19,7 +21,17 @@ public sealed partial class YtDlpResolverService : IYtDlpResolverService
     /// </summary>
     /// <param name="logger">Optional logger for <c>yt-dlp</c> execution warnings and diagnostics.</param>
     public YtDlpResolverService(ILogger<YtDlpResolverService>? logger = null)
+        : this("yt-dlp", DefaultResolveTimeout, logger)
     {
+    }
+
+    internal YtDlpResolverService(
+        string executablePath,
+        TimeSpan resolveTimeout,
+        ILogger<YtDlpResolverService>? logger = null)
+    {
+        _executablePath = executablePath;
+        _resolveTimeout = resolveTimeout;
         _logger = logger;
     }
 
@@ -44,9 +56,9 @@ public sealed partial class YtDlpResolverService : IYtDlpResolverService
 
         string normalizedId = videoId.Trim();
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutCts.CancelAfter(ResolveTimeout);
+        timeoutCts.CancelAfter(_resolveTimeout);
 
-        var psi = new ProcessStartInfo("yt-dlp")
+        var psi = new ProcessStartInfo(_executablePath)
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
