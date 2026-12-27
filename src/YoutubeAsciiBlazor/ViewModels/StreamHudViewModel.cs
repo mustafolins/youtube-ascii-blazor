@@ -82,6 +82,84 @@ public sealed class StreamHudViewModel(Func<TimeSpan, Task> seekAsync) : ViewMod
     /// <summary>Gets the formatted count of dropped frames.</summary>
     public string FramesDroppedText => _telemetry.FramesDropped.ToString("N0");
 
+    /// <summary>Gets a value indicating whether the read-ahead buffer metric should be shown in the HUD.</summary>
+    public bool ShowBufferMetric =>
+        _telemetry.TargetBufferSeconds > 0 ||
+        _telemetry.BufferedSeconds > 0 ||
+        _telemetry.BufferedFrames > 0 ||
+        _telemetry.Status == PlaybackStatus.Buffering;
+
+    /// <summary>Gets the formatted buffered duration ahead of playback (e.g. <c>12.5s</c> or <c>—</c>).</summary>
+    public string BufferedSecondsText => ShowBufferMetric
+        ? $"{Math.Max(0, _telemetry.BufferedSeconds).ToString("0.0", CultureInfo.InvariantCulture)}s"
+        : "—";
+
+    /// <summary>Gets the formatted target buffer depth suffix (e.g. <c>/ 15s</c>), or empty when unconfigured.</summary>
+    public string BufferTargetText => _telemetry.TargetBufferSeconds > 0
+        ? $"/ {_telemetry.TargetBufferSeconds.ToString("0.#", CultureInfo.InvariantCulture)}s"
+        : string.Empty;
+
+    /// <summary>Gets the CSS status class (<c>good</c>, <c>warn</c>, or empty) for the buffer depth indicator.</summary>
+    public string BufferColorClass
+    {
+        get
+        {
+            if (!ShowBufferMetric)
+            {
+                return string.Empty;
+            }
+
+            if (_telemetry.Status == PlaybackStatus.Buffering)
+            {
+                return "warn";
+            }
+
+            if (_telemetry.TargetBufferSeconds > 0)
+            {
+                double ratio = _telemetry.BufferedSeconds / _telemetry.TargetBufferSeconds;
+                return ratio >= 0.4 ? "good" : "warn";
+            }
+
+            return _telemetry.BufferedSeconds >= 2.0 ? "good" : string.Empty;
+        }
+    }
+
+    /// <summary>Gets the percentage (0–100) of VOD duration buffered through and ahead of the playhead.</summary>
+    public double BufferedTimelinePercent
+    {
+        get
+        {
+            if (!IsSeekable || _telemetry.BufferedSeconds <= 0)
+            {
+                return 0;
+            }
+
+            double bufferedEndSeconds = Math.Max(0, _telemetry.Elapsed.TotalSeconds) + _telemetry.BufferedSeconds;
+            return Math.Clamp((bufferedEndSeconds / DurationSeconds) * 100.0, 0, 100);
+        }
+    }
+
+    /// <summary>Gets the invariant-formatted percentage string for the timeline buffer overlay width.</summary>
+    public string BufferedTimelinePercentAttribute =>
+        BufferedTimelinePercent.ToString("0.##", CultureInfo.InvariantCulture);
+
+    /// <summary>Gets the formatted video-minus-audio sync drift text (e.g. <c>+12 ms</c>, <c>-8 ms</c>, or <c>—</c>).</summary>
+    public string AudioDriftText
+    {
+        get
+        {
+            if (_telemetry.CurrentVideo?.HasAudio != true && Math.Abs(_telemetry.AudioSyncDriftMs) < 0.05)
+            {
+                return "—";
+            }
+
+            int roundedMs = (int)Math.Round(_telemetry.AudioSyncDriftMs);
+            return roundedMs > 0
+                ? $"+{roundedMs.ToString(CultureInfo.InvariantCulture)} ms"
+                : $"{roundedMs.ToString(CultureInfo.InvariantCulture)} ms";
+        }
+    }
+
     /// <summary>Gets a value indicating whether the active source has a known finite duration and supports seeking.</summary>
     public bool IsSeekable => _telemetry.CurrentVideo?.Duration is { TotalSeconds: > 0 };
 

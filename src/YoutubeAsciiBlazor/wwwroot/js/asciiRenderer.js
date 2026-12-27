@@ -142,7 +142,113 @@
         }
     }
 
+    function enqueueMono(
+        preElement,
+        underlayCanvas,
+        viewportScreen,
+        text,
+        cols,
+        rows,
+        theme,
+        rampChars,
+        backgroundMode,
+        backlightStrength,
+        timestampMs,
+        targetFps,
+        generation
+    ) {
+        const jb = studio.jitterBuffer;
+        if (jb && typeof jb.enqueueMono === 'function') {
+            jb.enqueueMono(
+                preElement,
+                underlayCanvas,
+                viewportScreen,
+                text,
+                cols,
+                rows,
+                theme,
+                rampChars,
+                backgroundMode,
+                backlightStrength,
+                timestampMs,
+                targetFps,
+                generation
+            );
+            return;
+        }
+        mono.renderMono(
+            preElement,
+            underlayCanvas,
+            viewportScreen,
+            text,
+            cols,
+            rows,
+            theme,
+            rampChars,
+            backgroundMode,
+            backlightStrength
+        );
+    }
+
+    function enqueueColor(
+        canvasElement,
+        viewportScreen,
+        text,
+        rgbBytes,
+        cols,
+        rows,
+        backgroundMode,
+        backlightStrength,
+        timestampMs,
+        targetFps,
+        generation
+    ) {
+        const jb = studio.jitterBuffer;
+        if (jb && typeof jb.enqueueColor === 'function') {
+            jb.enqueueColor(
+                canvasElement,
+                viewportScreen,
+                text,
+                rgbBytes,
+                cols,
+                rows,
+                backgroundMode,
+                backlightStrength,
+                timestampMs,
+                targetFps,
+                generation
+            );
+            return;
+        }
+        renderColor(
+            canvasElement,
+            viewportScreen,
+            text,
+            rgbBytes,
+            cols,
+            rows,
+            backgroundMode,
+            backlightStrength
+        );
+    }
+
+    function flushBuffer() {
+        const jb = studio.jitterBuffer;
+        if (jb && typeof jb.flush === 'function') {
+            jb.flush();
+        }
+    }
+
+    function getBufferStats() {
+        const jb = studio.jitterBuffer;
+        if (jb && typeof jb.getStats === 'function') {
+            return jb.getStats();
+        }
+        return { queuedFrames: 0, droppedFrames: 0, generation: 0 };
+    }
+
     function clear(preElement, underlayCanvas, canvasElement, viewportScreen) {
+        flushBuffer();
         color.resetAmbientRgb();
         color.setAmbientBackdrop(viewportScreen, null);
         mono.clearMono(preElement, underlayCanvas);
@@ -168,6 +274,10 @@
     window.asciiRenderer = {
         renderMono: mono.renderMono,
         renderColor,
+        enqueueMono,
+        enqueueColor,
+        flushBuffer,
+        getBufferStats,
         clear,
         getRendererBackend,
         toggleFullscreen: browser.toggleFullscreen,

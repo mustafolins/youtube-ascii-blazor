@@ -11,6 +11,10 @@ describe('asciiAudio', () => {
             volume: 1,
             muted: false,
             paused: true,
+            ended: false,
+            currentTime: 0,
+            readyState: 0,
+            buffered: { length: 0, start: () => 0, end: () => 0 },
             _src: '',
             get src() {
                 return this._src;
@@ -56,7 +60,8 @@ describe('asciiAudio', () => {
             pause: expect.any(Function),
             stop: expect.any(Function),
             setVolume: expect.any(Function),
-            setMuted: expect.any(Function)
+            setMuted: expect.any(Function),
+            getClock: expect.any(Function)
         });
     });
 
@@ -241,6 +246,101 @@ describe('asciiAudio', () => {
             await asciiAudio.play('/api/audio/1', 0.8, false);
             const retryRes = await asciiAudio.setVolume(0.9);
             expect(retryRes).toEqual({ started: false, autoplayBlocked: true });
+        });
+    });
+
+    describe('getClock and ?t= start offset', () => {
+        function createTimeRanges(ranges) {
+            return {
+                length: ranges.length,
+                start: (i) => ranges[i][0],
+                end: (i) => ranges[i][1]
+            };
+        }
+
+        test('returns zeroed inactive snapshot before playback and after stop', async () => {
+            expect(asciiAudio.getClock()).toEqual({
+                currentTimeSeconds: 0,
+                isPlaying: false,
+                isBuffering: false,
+                bufferedSeconds: 0
+            });
+
+            await asciiAudio.play('/api/audio/tok?t=42.5&g=1', 0.8, false);
+            fakeAudio.currentTime = 3.25;
+            fakeAudio.readyState = 4;
+            fakeAudio.buffered = createTimeRanges([[0, 15.25]]);
+
+            expect(asciiAudio.getClock()).toEqual({
+                currentTimeSeconds: 45.75,
+                isPlaying: true,
+                isBuffering: false,
+                bufferedSeconds: 12
+            });
+
+            asciiAudio.stop();
+            expect(asciiAudio.getClock()).toEqual({
+                currentTimeSeconds: 0,
+                isPlaying: false,
+                isBuffering: false,
+                bufferedSeconds: 0
+            });
+        });
+
+        test('defaults start offset to 0 when ?t= is missing, negative, or invalid', async () => {
+            await asciiAudio.play('/api/audio/tok?g=2', 0.8, false);
+            fakeAudio.currentTime = 4.5;
+            fakeAudio.readyState = 3;
+            expect(asciiAudio.getClock().currentTimeSeconds).toBe(4.5);
+
+            await asciiAudio.play('/api/audio/tok?t=notanumber', 0.8, false);
+            fakeAudio.currentTime = 2;
+            expect(asciiAudio.getClock().currentTimeSeconds).toBe(2);
+
+            await asciiAudio.play('/api/audio/tok?t=-5', 0.8, false);
+            fakeAudio.currentTime = 1.5;
+            expect(asciiAudio.getClock().currentTimeSeconds).toBe(1.5);
+        });
+
+        test('reports isPlaying and isBuffering accurately from readyState, paused, and ended', async () => {
+            await asciiAudio.play('/api/audio/tok?t=10', 0.8, false);
+            fakeAudio.paused = false;
+            fakeAudio.ended = false;
+
+            // readyState 1 (HAVE_METADATA): buffering, not playing
+            fakeAudio.readyState = 1;
+            expect(asciiAudio.getClock()).toMatchObject({ isPlaying: false, isBuffering: true });
+
+            // readyState 2 (HAVE_CURRENT_DATA): playing and still buffering
+            fakeAudio.readyState = 2;
+            expect(asciiAudio.getClock()).toMatchObject({ isPlaying: true, isBuffering: true });
+
+            // readyState 3 (HAVE_FUTURE_DATA): playing, not buffering
+            fakeAudio.readyState = 3;
+            expect(asciiAudio.getClock()).toMatchObject({ isPlaying: true, isBuffering: false });
+
+            // Ended: neither playing nor buffering
+            fakeAudio.ended = true;
+            expect(asciiAudio.getClock()).toMatchObject({ isPlaying: false, isBuffering: false });
+
+            // Paused: neither playing nor buffering
+            fakeAudio.ended = false;
+            fakeAudio.paused = true;
+            fakeAudio.readyState = 1;
+            expect(asciiAudio.getClock()).toMatchObject({ isPlaying: false, isBuffering: false });
+        });
+
+        test('computes bufferedSeconds from the TimeRange covering currentTime', async () => {
+            await asciiAudio.play('/api/audio/tok?t=5', 0.8, false);
+            fakeAudio.readyState = 4;
+            fakeAudio.currentTime = 3;
+            fakeAudio.buffered = createTimeRanges([[0, 8.5], [15, 25]]);
+
+            expect(asciiAudio.getClock().bufferedSeconds).toBeCloseTo(5.5, 5);
+
+            // When currentTime is at or beyond buffered end, returns 0
+            fakeAudio.currentTime = 9;
+            expect(asciiAudio.getClock().bufferedSeconds).toBe(0);
         });
     });
 });

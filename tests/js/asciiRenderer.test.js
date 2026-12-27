@@ -27,6 +27,7 @@ describe('asciiRenderer facade', () => {
             'asciiCanvas2DRenderer',
             'asciiMonoRenderer',
             'asciiBrowserUtils',
+            'asciiJitterBuffer',
             'asciiRenderer'
         ]));
     });
@@ -43,6 +44,10 @@ describe('asciiRenderer facade', () => {
         expect(asciiRenderer).toEqual({
             renderMono: studio.mono.renderMono,
             renderColor: expect.any(Function),
+            enqueueMono: expect.any(Function),
+            enqueueColor: expect.any(Function),
+            flushBuffer: expect.any(Function),
+            getBufferStats: expect.any(Function),
             clear: expect.any(Function),
             getRendererBackend: expect.any(Function),
             toggleFullscreen: studio.browser.toggleFullscreen,
@@ -185,6 +190,49 @@ describe('asciiRenderer facade', () => {
             asciiRenderer.clear(null, null, c2dCanvas, viewport);
             expect(ctx2d.setTransform).toHaveBeenCalledWith(1, 0, 0, 1, 0, 0);
             expect(ctx2d.fillRect).toHaveBeenCalledWith(0, 0, c2dCanvas.width, c2dCanvas.height);
+        });
+
+        test('flushes the jitter buffer when clear is called', () => {
+            jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(createMock2DContext());
+            const flushSpy = jest.spyOn(studio.jitterBuffer, 'flush');
+            const pre = document.createElement('pre');
+            const viewport = document.createElement('div');
+            mockElementBounds(viewport, { width: 640, height: 360 });
+
+            asciiRenderer.enqueueMono(pre, null, viewport, 'F1', 10, 5, 'PhosphorGreen', ' .#', 'Terminal', 0, 0, 20, 1);
+            asciiRenderer.enqueueMono(pre, null, viewport, 'F2', 10, 5, 'PhosphorGreen', ' .#', 'Terminal', 0, 50, 20, 1);
+            expect(asciiRenderer.getBufferStats().queuedFrames).toBe(1);
+
+            asciiRenderer.clear(pre, null, null, viewport);
+            expect(flushSpy).toHaveBeenCalledTimes(1);
+            expect(asciiRenderer.getBufferStats().queuedFrames).toBe(0);
+        });
+    });
+
+    describe('jitter buffer facade wiring', () => {
+        test('enqueueMono, enqueueColor, flushBuffer, and getBufferStats delegate to studio.jitterBuffer', () => {
+            const enqueueMonoSpy = jest.spyOn(studio.jitterBuffer, 'enqueueMono');
+            const enqueueColorSpy = jest.spyOn(studio.jitterBuffer, 'enqueueColor');
+            const flushSpy = jest.spyOn(studio.jitterBuffer, 'flush');
+
+            const pre = document.createElement('pre');
+            const canvas = document.createElement('canvas');
+            canvas.getContext = jest.fn((type) => (type === '2d' ? createMock2DContext() : null));
+            jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(createMock2DContext());
+            const viewport = document.createElement('div');
+            mockElementBounds(viewport, { width: 640, height: 360 });
+
+            asciiRenderer.enqueueMono(pre, null, viewport, 'M1', 10, 5, 'AmberCrt', ' .#', 'Terminal', 0, 0, 20, 1);
+            expect(enqueueMonoSpy).toHaveBeenCalledWith(pre, null, viewport, 'M1', 10, 5, 'AmberCrt', ' .#', 'Terminal', 0, 0, 20, 1);
+            expect(pre.textContent).toBe('M1');
+
+            const rgb = new Uint8Array([255, 0, 0]);
+            asciiRenderer.enqueueColor(canvas, viewport, '@', rgb, 1, 1, 'Terminal', 0, 50, 20, 2);
+            expect(enqueueColorSpy).toHaveBeenCalledWith(canvas, viewport, '@', rgb, 1, 1, 'Terminal', 0, 50, 20, 2);
+            expect(asciiRenderer.getBufferStats().generation).toBe(2);
+
+            asciiRenderer.flushBuffer();
+            expect(flushSpy).toHaveBeenCalledTimes(1);
         });
     });
 });

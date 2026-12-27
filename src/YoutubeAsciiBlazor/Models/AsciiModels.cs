@@ -71,6 +71,9 @@ public enum PlaybackStatus
     /// <summary>Resolving media metadata and stream URLs from the requested source.</summary>
     Resolving,
 
+    /// <summary>Pre-rolling or replenishing buffered frames ahead of live playback.</summary>
+    Buffering,
+
     /// <summary>Actively decoding frames and streaming ASCII output.</summary>
     Streaming,
 
@@ -204,6 +207,10 @@ public sealed record AsciiFrame(
 /// <param name="Elapsed">Current playback position.</param>
 /// <param name="CurrentVideo">Currently resolved video metadata, if any.</param>
 /// <param name="ErrorMessage">Diagnostic error message when <paramref name="Status"/> is <see cref="PlaybackStatus.Error"/>.</param>
+/// <param name="BufferedSeconds">Estimated seconds of video currently buffered ahead of playback.</param>
+/// <param name="TargetBufferSeconds">Configured read-ahead buffer depth in seconds.</param>
+/// <param name="BufferedFrames">Count of frames currently queued ahead of playback.</param>
+/// <param name="AudioSyncDriftMs">Measured video-minus-audio synchronization drift in milliseconds.</param>
 public sealed record StreamTelemetry(
     PlaybackStatus Status,
     double ActualFps,
@@ -215,7 +222,11 @@ public sealed record StreamTelemetry(
     double AverageConversionMs,
     TimeSpan Elapsed,
     VideoInfo? CurrentVideo,
-    string? ErrorMessage
+    string? ErrorMessage,
+    double BufferedSeconds = 0,
+    double TargetBufferSeconds = 0,
+    int BufferedFrames = 0,
+    double AudioSyncDriftMs = 0
 )
 {
     /// <summary>

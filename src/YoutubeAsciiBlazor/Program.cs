@@ -50,6 +50,19 @@ builder.Services.AddHttpClient(SearchApiDefaults.HttpClientName, client =>
 
 builder.Services.AddSingleton<IYouTubeSearchService, RemoteYouTubeSearchClient>();
 
+builder.Services.Configure<FrameBufferOptions>(
+    builder.Configuration.GetSection(FrameBufferOptions.SectionName));
+
+if (!string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString("framecache")))
+{
+    builder.AddRedisClient("framecache");
+    builder.Services.AddSingleton<IFrameBufferStore, RedisFrameBufferStore>();
+}
+else
+{
+    builder.Services.AddSingleton<IFrameBufferStore, InMemoryFrameBufferStore>();
+}
+
 builder.Services.AddSingleton<IAsciiConverter, AsciiConverter>();
 builder.Services.AddSingleton<IVideoSourceResolver>(sp => new YouTubeVideoSourceResolver(
     sp.GetService<ILogger<YouTubeVideoSourceResolver>>(),

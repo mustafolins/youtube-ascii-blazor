@@ -268,4 +268,11 @@ public interface IAsciiPlaybackSession : IAsyncDisposable
     /// </summary>
     /// <param name="newOptions">Updated rendering options.</param>
     Task UpdateOptionsAsync(AsciiRenderOptions newOptions);
+
+    /// <summary>
+    /// Reports the browser audio element's live playback position so the frame pacer can stay synchronized with audio.
+    /// </summary>
+    /// <param name="playbackPositionSeconds">Current audio media position in seconds (including start offset).</param>
+    /// <param name="isPlaying"><see langword="true"/> when browser audio is actively playing and not stalled.</param>
+    void ReportAudioClock(double playbackPositionSeconds, bool isPlaying) { }
 }

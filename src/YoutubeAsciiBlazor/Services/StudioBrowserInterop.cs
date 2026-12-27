@@ -117,6 +117,69 @@ public sealed class StudioBrowserInterop : IStudioBrowserInterop
     public Task<AudioPlayResult?> SetAudioMutedAsync(bool muted) =>
         InvokeSafeAsync<AudioPlayResult?>("asciiAudio.setMuted", null, muted);
 
+    /// <inheritdoc />
+    public Task EnqueueColorFrameAsync(
+        ViewportSurfaces surfaces,
+        string text,
+        byte[] rgbBytes,
+        int columns,
+        int rows,
+        BackgroundMode backgroundMode,
+        int backlightStrength,
+        double timestampMs,
+        int targetFps,
+        int generation) =>
+        InvokeVoidSafeAsync(
+            "asciiRenderer.enqueueColor",
+            surfaces.CanvasElement,
+            surfaces.ViewportScreen,
+            text,
+            rgbBytes,
+            columns,
+            rows,
+            backgroundMode.ToString(),
+            backlightStrength,
+            timestampMs,
+            targetFps,
+            generation);
+
+    /// <inheritdoc />
+    public Task EnqueueMonoFrameAsync(
+        ViewportSurfaces surfaces,
+        string text,
+        int columns,
+        int rows,
+        ColorTheme theme,
+        string rampChars,
+        BackgroundMode backgroundMode,
+        int backlightStrength,
+        double timestampMs,
+        int targetFps,
+        int generation) =>
+        InvokeVoidSafeAsync(
+            "asciiRenderer.enqueueMono",
+            surfaces.PreElement,
+            surfaces.UnderlayCanvasElement,
+            surfaces.ViewportScreen,
+            text,
+            columns,
+            rows,
+            theme.ToString(),
+            rampChars,
+            backgroundMode.ToString(),
+            backlightStrength,
+            timestampMs,
+            targetFps,
+            generation);
+
+    /// <inheritdoc />
+    public Task FlushFrameBufferAsync() =>
+        InvokeVoidSafeAsync("asciiRenderer.flushBuffer");
+
+    /// <inheritdoc />
+    public Task<AudioClockSnapshot?> GetAudioClockAsync() =>
+        InvokeSafeAsync<AudioClockSnapshot?>("asciiAudio.getClock", null);
+
     private async Task InvokeVoidSafeAsync(string identifier, params object?[] args)
     {
         try

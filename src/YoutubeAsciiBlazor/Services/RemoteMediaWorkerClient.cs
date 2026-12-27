@@ -87,7 +87,8 @@ public sealed class RemoteMediaFrameStream : IFfmpegFrameStream
             StartOffsetSeconds = safeOffset.TotalSeconds,
             HttpHeaders = video.HttpHeaders is { Count: > 0 }
                 ? new Dictionary<string, string>(video.HttpHeaders, StringComparer.OrdinalIgnoreCase)
-                : null
+                : null,
+            RealTimePacing = video.IsSyntheticDemo || video.Duration is null
         };
 
         HttpClient client = _httpClientFactory.CreateClient(MediaWorkerDefaults.HttpClientName);

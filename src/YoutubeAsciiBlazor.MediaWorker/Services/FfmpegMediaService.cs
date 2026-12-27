@@ -120,9 +120,13 @@ public sealed class FfmpegMediaService : IFfmpegMediaService
             "-hide_banner",
             "-loglevel",
             "error",
-            "-nostdin",
-            "-re"
+            "-nostdin"
         };
+
+        if (request.IsSyntheticDemo || request.RealTimePacing)
+        {
+            args.Add("-re");
+        }
 
         if (request.IsSyntheticDemo)
         {

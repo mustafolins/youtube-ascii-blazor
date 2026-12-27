@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using Xunit;
 using YoutubeAsciiBlazor.Components;
 using YoutubeAsciiBlazor.Models;
@@ -53,6 +54,15 @@ public sealed class WebFrontendHostTests
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<IAsciiPlaybackSession>());
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<IStudioBrowserInterop>());
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<StudioViewModel>());
+
+            IFrameBufferStore bufferStore = scope.ServiceProvider.GetRequiredService<IFrameBufferStore>();
+            Assert.IsType<InMemoryFrameBufferStore>(bufferStore);
+            Assert.False(bufferStore.IsDistributed);
+
+            FrameBufferOptions bufferOptions = scope.ServiceProvider.GetRequiredService<IOptions<FrameBufferOptions>>().Value;
+            Assert.Equal(15.0, bufferOptions.TargetBufferSeconds);
+            Assert.Equal(0.75, bufferOptions.PreRollSeconds);
+            Assert.Equal(0.5, bufferOptions.ResumeBufferSeconds);
         }
 
         using HttpClient client = factory.CreateClient();
@@ -125,6 +135,21 @@ public sealed class WebFrontendHostTests
         HttpResponseMessage resp = await client.GetAsync("/api/audio/missing");
 
         Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);
+    }
+
+    [Fact]
+    public async Task WebFrontendHost_WithFrameCacheConnectionString_RegistersRedisFrameBufferStore()
+    {
+        await using var factory = new WebApplicationFactory<App>()
+            .WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Development");
+                builder.UseSetting("ConnectionStrings:framecache", "localhost:6379,abortConnect=false,connectTimeout=100");
+            });
+
+        IFrameBufferStore store = factory.Services.GetRequiredService<IFrameBufferStore>();
+        Assert.IsType<RedisFrameBufferStore>(store);
+        Assert.True(store.IsDistributed);
     }
 
     private sealed class StubFrameStream(Func<bool> isHealthy) : IFfmpegFrameStream

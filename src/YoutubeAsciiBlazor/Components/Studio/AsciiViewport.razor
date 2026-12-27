@@ -41,7 +41,7 @@
         else if (ViewModel.ShowResolvingOverlay)
         {
             <div class="viewport-overlay">
-                <div class="resolving-spinner" aria-hidden="true"></div>
+                <div class="resolving-spinner @(ViewModel.IsBuffering ? "is-buffering" : "")" aria-hidden="true"></div>
                 <p class="resolving-title">@ViewModel.ResolvingOverlayTitle</p>
                 <p class="resolving-sub">@ViewModel.ResolvingOverlaySubtitle</p>
             </div>

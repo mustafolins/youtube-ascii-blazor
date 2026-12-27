@@ -90,7 +90,7 @@ public sealed class ControlDeckViewModel(
     /// <summary>Gets a value indicating whether the play/pause transport button is enabled.</summary>
     public bool CanTogglePlayPause =>
         !_isSearching &&
-        (_telemetry.Status is PlaybackStatus.Streaming or PlaybackStatus.Paused or PlaybackStatus.Ended
+        (_telemetry.Status is PlaybackStatus.Streaming or PlaybackStatus.Buffering or PlaybackStatus.Paused or PlaybackStatus.Ended
         || (_telemetry.Status == PlaybackStatus.Idle && _hasSourceUrl));
 
     /// <summary>Gets a value indicating whether the Stop button is enabled.</summary>
@@ -109,12 +109,14 @@ public sealed class ControlDeckViewModel(
     public bool IsEffectivelyMuted => _isMuted || _volume <= 0;
 
     /// <summary>Gets the CSS class string for the play/pause transport button.</summary>
-    public string PlayPauseButtonClass => IsStreaming ? "btn" : "btn btn-primary";
+    public string PlayPauseButtonClass => _telemetry.Status is PlaybackStatus.Streaming or PlaybackStatus.Buffering
+        ? "btn"
+        : "btn btn-primary";
 
     /// <summary>Gets the display label for the play/pause transport button.</summary>
     public string PlayPauseLabel => _telemetry.Status switch
     {
-        PlaybackStatus.Streaming => "\u275A\u275A Pause",
+        PlaybackStatus.Streaming or PlaybackStatus.Buffering => "\u275A\u275A Pause",
         PlaybackStatus.Paused => "\u25B6 Resume",
         _ => "\u25B6 Play"
     };

@@ -27,6 +27,19 @@ public readonly record struct ViewportSurfaces(
 public sealed record AudioPlayResult(bool Started, bool AutoplayBlocked);
 
 /// <summary>
+/// Snapshot of the browser <c>&lt;audio&gt;</c> element's live playback clock and buffer depth.
+/// </summary>
+/// <param name="CurrentTimeSeconds">Current media playback position in seconds (including stream seek offset).</param>
+/// <param name="IsPlaying"><see langword="true"/> if audio is actively playing with decoded data ready.</param>
+/// <param name="IsBuffering"><see langword="true"/> if the audio element is waiting for more media data.</param>
+/// <param name="BufferedSeconds">Seconds of audio currently buffered ahead of <paramref name="CurrentTimeSeconds"/>.</param>
+public sealed record AudioClockSnapshot(
+    double CurrentTimeSeconds,
+    bool IsPlaying,
+    bool IsBuffering,
+    double BufferedSeconds);
+
+/// <summary>
 /// Abstracts all browser JavaScript interop calls (<c>asciiRenderer.*</c> and <c>asciiAudio.*</c>)
 /// so studio view models remain decoupled from <see cref="IJSRuntime"/> and fully unit-testable.
 /// </summary>
@@ -148,4 +161,47 @@ public interface IStudioBrowserInterop
     /// <param name="muted"><see langword="true"/> to mute audio; <see langword="false"/> to unmute.</param>
     /// <returns>The resulting audio playback state, or <see langword="null"/> if interop was unavailable.</returns>
     Task<AudioPlayResult?> SetAudioMutedAsync(bool muted);
+
+    /// <summary>
+    /// Enqueues a timestamped True Color RGB frame into the browser jitter buffer for smooth <c>requestAnimationFrame</c> presentation.
+    /// </summary>
+    Task EnqueueColorFrameAsync(
+        ViewportSurfaces surfaces,
+        string text,
+        byte[] rgbBytes,
+        int columns,
+        int rows,
+        BackgroundMode backgroundMode,
+        int backlightStrength,
+        double timestampMs,
+        int targetFps,
+        int generation) =>
+        RenderColorFrameAsync(surfaces, text, rgbBytes, columns, rows, backgroundMode, backlightStrength);
+
+    /// <summary>
+    /// Enqueues a timestamped monochrome frame into the browser jitter buffer for smooth <c>requestAnimationFrame</c> presentation.
+    /// </summary>
+    Task EnqueueMonoFrameAsync(
+        ViewportSurfaces surfaces,
+        string text,
+        int columns,
+        int rows,
+        ColorTheme theme,
+        string rampChars,
+        BackgroundMode backgroundMode,
+        int backlightStrength,
+        double timestampMs,
+        int targetFps,
+        int generation) =>
+        RenderMonoFrameAsync(surfaces, text, columns, rows, theme, rampChars, backgroundMode, backlightStrength);
+
+    /// <summary>
+    /// Flushes any queued frames in the browser jitter buffer (e.g. on pause, stop, seek, or source change).
+    /// </summary>
+    Task FlushFrameBufferAsync() => Task.CompletedTask;
+
+    /// <summary>
+    /// Queries the browser <c>&lt;audio&gt;</c> element's live playback clock for audio-video synchronization.
+    /// </summary>
+    Task<AudioClockSnapshot?> GetAudioClockAsync() => Task.FromResult<AudioClockSnapshot?>(null);
 }

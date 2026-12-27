@@ -573,6 +573,17 @@ select {
     animation: pulse-dot 0.8s ease-in-out infinite;
 }
 
+.viewport-badge.buffering {
+    border-color: rgba(255, 176, 0, 0.5);
+    color: var(--accent-amber);
+}
+
+.viewport-badge.buffering .badge-dot {
+    background: var(--accent-amber);
+    box-shadow: 0 0 8px rgba(255, 176, 0, 0.65);
+    animation: pulse-dot 0.9s ease-in-out infinite;
+}
+
 .viewport-badge.error {
     border-color: rgba(248, 113, 113, 0.5);
     color: var(--accent-danger);
@@ -665,6 +676,11 @@ select {
     border-top-color: var(--accent-cyan);
     animation: spin 0.85s linear infinite;
     margin-bottom: 12px;
+}
+
+.resolving-spinner.is-buffering {
+    border-color: rgba(255, 176, 0, 0.22);
+    border-top-color: var(--accent-amber);
 }
 
 @keyframes spin {
@@ -828,10 +844,35 @@ select {
     text-align: right;
 }
 
+.hud-seek-track {
+    position: relative;
+    flex: 1;
+    display: flex;
+    align-items: center;
+    height: 16px;
+}
+
+.hud-seek-buffer {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.35);
+    pointer-events: none;
+    transition: width 0.2s linear;
+    z-index: 0;
+}
+
 .hud-seek-slider {
+    position: relative;
+    z-index: 1;
+    width: 100%;
     flex: 1;
     accent-color: var(--accent-phosphor);
     height: 4px;
+    margin: 0;
     cursor: pointer;
 }
 

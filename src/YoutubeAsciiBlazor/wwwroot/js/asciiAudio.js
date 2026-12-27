@@ -11,8 +11,37 @@
     let audioUnlocked = false;
     let audioAutoplayBlocked = false;
     let currentAudioUrl = null;
+    let currentStartOffsetSeconds = 0;
     let currentVolume = 0.8;
     let currentMuted = false;
+
+    function parseStartOffsetSeconds(url) {
+        if (!url || typeof url !== 'string') {
+            return 0;
+        }
+        try {
+            const base = (typeof window !== 'undefined' && window.location && window.location.origin && window.location.origin !== 'null')
+                ? window.location.origin
+                : 'http://localhost';
+            const parsed = new URL(url, base);
+            const raw = parsed.searchParams.get('t');
+            if (raw !== null && raw !== '') {
+                const value = Number(raw);
+                if (Number.isFinite(value) && value >= 0) {
+                    return value;
+                }
+            }
+        } catch {
+            const match = /[?&]t=([^&]+)/.exec(url);
+            if (match) {
+                const value = Number(decodeURIComponent(match[1]));
+                if (Number.isFinite(value) && value >= 0) {
+                    return value;
+                }
+            }
+        }
+        return 0;
+    }
 
     function clampVolume(volume) {
         const num = Number(volume);
@@ -42,6 +71,7 @@
 
     function teardownAudioElement() {
         currentAudioUrl = null;
+        currentStartOffsetSeconds = 0;
         audioAutoplayBlocked = false;
         if (!audioElement) {
             return;
@@ -103,6 +133,7 @@
         const audio = ensureAudioElement();
         const targetUrl = url;
         currentAudioUrl = targetUrl;
+        currentStartOffsetSeconds = parseStartOffsetSeconds(targetUrl);
         audioAutoplayBlocked = false;
 
         try {
@@ -206,12 +237,54 @@
         };
     }
 
+    function getClock() {
+        if (!audioElement || !currentAudioUrl) {
+            return {
+                currentTimeSeconds: 0,
+                isPlaying: false,
+                isBuffering: false,
+                bufferedSeconds: 0
+            };
+        }
+
+        const rawTime = Number(audioElement.currentTime);
+        const mediaTime = Number.isFinite(rawTime) && rawTime > 0 ? rawTime : 0;
+        const currentTimeSeconds = currentStartOffsetSeconds + mediaTime;
+        const readyState = Number(audioElement.readyState) || 0;
+        const isPlaying = Boolean(!audioElement.paused && !audioElement.ended && readyState >= 2);
+        const isBuffering = Boolean(!audioElement.paused && !audioElement.ended && readyState < 3);
+
+        let bufferedSeconds = 0;
+        const buffered = audioElement.buffered;
+        if (buffered && typeof buffered.length === 'number' && buffered.length > 0) {
+            for (let i = 0; i < buffered.length; i++) {
+                try {
+                    const start = buffered.start(i);
+                    const end = buffered.end(i);
+                    if (Number.isFinite(start) && Number.isFinite(end) && start <= mediaTime + 0.25 && end > mediaTime) {
+                        bufferedSeconds = Math.max(bufferedSeconds, end - mediaTime);
+                    }
+                } catch {
+                    // Ignore out-of-range TimeRanges errors during stream teardown.
+                }
+            }
+        }
+
+        return {
+            currentTimeSeconds,
+            isPlaying,
+            isBuffering,
+            bufferedSeconds
+        };
+    }
+
     window.asciiAudio = {
         unlock: unlockAudio,
         play: playAudio,
         pause: pauseAudio,
         stop: stopAudio,
         setVolume: setAudioVolume,
-        setMuted: setAudioMuted
+        setMuted: setAudioMuted,
+        getClock
     };
 })();

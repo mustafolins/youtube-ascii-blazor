@@ -38,6 +38,18 @@
                 <span class="hud-metric-value">@ViewModel.FramesRenderedText</span>
                 <span class="hud-metric-sub">(@ViewModel.FramesDroppedText drop)</span>
             </div>
+
+            @if (ViewModel.ShowBufferMetric)
+            {
+                <div class="hud-metric hud-metric-buffer" title="Read-ahead frame buffer (@ViewModel.Telemetry.BufferedFrames frames, audio drift @ViewModel.AudioDriftText)">
+                    <span class="hud-metric-label">BUFFER</span>
+                    <span class="hud-metric-value @ViewModel.BufferColorClass">@ViewModel.BufferedSecondsText</span>
+                    @if (!string.IsNullOrEmpty(ViewModel.BufferTargetText))
+                    {
+                        <span class="hud-metric-sub">@ViewModel.BufferTargetText</span>
+                    }
+                </div>
+            }
         </div>
     </div>
 
@@ -46,16 +58,21 @@
 
         @if (ViewModel.IsSeekable)
         {
-            <input type="range"
-                   class="hud-seek-slider"
-                   min="0"
-                   max="@ViewModel.DurationSecondsAttribute"
-                   step="1"
-                   value="@ViewModel.CurrentSeekSecondsAttribute"
-                   aria-label="Seek video timeline"
-                   @onpointerdown="ViewModel.BeginDrag"
-                   @oninput="HandleSeekInput"
-                   @onchange="HandleSeekCommitAsync" />
+            <div class="hud-seek-track">
+                <div class="hud-seek-buffer"
+                     style="width: @ViewModel.BufferedTimelinePercentAttribute%;"
+                     aria-hidden="true"></div>
+                <input type="range"
+                       class="hud-seek-slider"
+                       min="0"
+                       max="@ViewModel.DurationSecondsAttribute"
+                       step="1"
+                       value="@ViewModel.CurrentSeekSecondsAttribute"
+                       aria-label="Seek video timeline"
+                       @onpointerdown="ViewModel.BeginDrag"
+                       @oninput="HandleSeekInput"
+                       @onchange="HandleSeekCommitAsync" />
+            </div>
 
             <span class="hud-time right">@ViewModel.DurationText</span>
         }

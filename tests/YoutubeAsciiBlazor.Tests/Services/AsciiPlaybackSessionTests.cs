@@ -1,6 +1,9 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Threading.Channels;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Xunit;
 using YoutubeAsciiBlazor.Models;
 using YoutubeAsciiBlazor.Services;
@@ -284,7 +287,12 @@ public sealed class AsciiPlaybackSessionTests
             frames,
             new AsciiConverter(),
             NullLogger<AsciiPlaybackSession>.Instance,
-            registry);
+            registry,
+            bufferOptions: Options.Create(new FrameBufferOptions
+            {
+                PreRollSeconds = 0,
+                ResumeBufferSeconds = 0
+            }));
 
         // No-op operations when Idle
         await session.PauseAsync();
@@ -393,6 +401,590 @@ public sealed class AsciiPlaybackSessionTests
         await session.StopAsync();
         await session.SeekAsync(TimeSpan.FromSeconds(1));
         await session.UpdateOptionsAsync(new AsciiRenderOptions());
+    }
+
+    [Fact]
+    public async Task VodReadAheadBuffer_PreRollsReportsTelemetryEnforcesBackpressureAndClearsOnSeekStopAndDispose()
+    {
+        var fakeStore = new FakeFrameBufferStore();
+        var resolver = new StubResolver((_, _) => Task.FromResult(CreateVideo(isDemo: false, hasAudio: true, duration: TimeSpan.FromSeconds(60))));
+
+        int returnedBuffers = 0;
+        int producedFrames = 0;
+        Channel<RawVideoFrame>? activeChannel = null;
+        var channelLock = new object();
+
+        var frames = new StubFrameStream((_, _, _, _, _, ct) =>
+        {
+            var channel = Channel.CreateUnbounded<RawVideoFrame>();
+            lock (channelLock)
+            {
+                activeChannel = channel;
+            }
+
+            return ReadChannelAsync(channel, ct);
+        });
+
+        // TargetBufferSeconds = 2.0, TargetFps = 5 => maxBufferedFrames = 10; PreRollSeconds = 0.6 => preRollFrames = 3
+        var bufferOptions = Options.Create(new FrameBufferOptions
+        {
+            TargetBufferSeconds = 2.0,
+            PreRollSeconds = 0.6,
+            ResumeBufferSeconds = 0.4
+        });
+
+        await using var session = new AsciiPlaybackSession(
+            resolver,
+            frames,
+            new AsciiConverter(),
+            NullLogger<AsciiPlaybackSession>.Instance,
+            frameBufferStore: fakeStore,
+            bufferOptions: bufferOptions);
+
+        var statuses = new List<PlaybackStatus>();
+        var telemetrySnapshots = new List<StreamTelemetry>();
+        var streamingTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstFrameTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        session.OnTelemetryChangedAsync += t =>
+        {
+            lock (statuses)
+            {
+                statuses.Add(t.Status);
+                telemetrySnapshots.Add(t);
+            }
+
+            if (t.Status == PlaybackStatus.Streaming)
+            {
+                streamingTcs.TrySetResult();
+            }
+
+            return Task.CompletedTask;
+        };
+
+        session.OnFrameAsync += _ =>
+        {
+            firstFrameTcs.TrySetResult();
+            return Task.CompletedTask;
+        };
+
+        await session.StartAsync("https://www.youtube.com/watch?v=dQw4w9WgXcQ", new AsciiRenderOptions { Columns = 40, TargetFps = 5 });
+
+        Assert.Equal(PlaybackStatus.Buffering, session.Telemetry.Status);
+        Assert.Equal(2.0, session.Telemetry.TargetBufferSeconds);
+
+        // Push 2 frames (< preRollFrames = 3): must remain in Buffering and not emit any frame yet
+        Channel<RawVideoFrame> ch1 = await WaitForChannelAsync(() =>
+        {
+            lock (channelLock) { return activeChannel; }
+        });
+
+        for (int i = 0; i < 2; i++)
+        {
+            int len = 40 * 11 * 3;
+            byte[] buf = ArrayPool<byte>.Shared.Rent(len);
+            Array.Fill(buf, (byte)120, 0, len);
+            ch1.Writer.TryWrite(new RawVideoFrame(buf, len, 40, 11, TimeSpan.FromMilliseconds((i + 1) * 200), b =>
+            {
+                ArrayPool<byte>.Shared.Return(b);
+                Interlocked.Increment(ref returnedBuffers);
+            }));
+            Interlocked.Increment(ref producedFrames);
+        }
+
+        await fakeStore.WaitForEnqueueCountAsync(2, TimeSpan.FromSeconds(5));
+        await Task.Delay(50);
+        Assert.Equal(PlaybackStatus.Buffering, session.Telemetry.Status);
+        Assert.False(firstFrameTcs.Task.IsCompleted);
+        Assert.Equal(2, Volatile.Read(ref returnedBuffers)); // RawVideoFrame returned promptly on copy
+
+        // Push 20 more frames rapidly (total 22 > maxBufferedFrames = 10) to trigger pre-roll completion AND backpressure
+        for (int i = 2; i < 22; i++)
+        {
+            int len = 40 * 11 * 3;
+            byte[] buf = ArrayPool<byte>.Shared.Rent(len);
+            Array.Fill(buf, (byte)120, 0, len);
+            ch1.Writer.TryWrite(new RawVideoFrame(buf, len, 40, 11, TimeSpan.FromMilliseconds((i + 1) * 200), b =>
+            {
+                ArrayPool<byte>.Shared.Return(b);
+                Interlocked.Increment(ref returnedBuffers);
+            }));
+            Interlocked.Increment(ref producedFrames);
+        }
+
+        await streamingTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await firstFrameTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Give producer a moment to fill to backpressure limit
+        await Task.Delay(120);
+
+        Assert.True(fakeStore.PeakBufferedCount <= 10, $"Expected peak buffered frames <= 10 (maxBufferedFrames), got {fakeStore.PeakBufferedCount}");
+        Assert.True(fakeStore.PeakBufferedCount >= 3, $"Expected buffer to accumulate ahead of consumer, got {fakeStore.PeakBufferedCount}");
+
+        lock (statuses)
+        {
+            int bufferingIdx = statuses.IndexOf(PlaybackStatus.Buffering);
+            int streamingIdx = statuses.IndexOf(PlaybackStatus.Streaming);
+            Assert.True(bufferingIdx >= 0 && streamingIdx > bufferingIdx);
+            Assert.Contains(telemetrySnapshots, s => s.BufferedFrames > 0 && s.BufferedSeconds > 0 && s.TargetBufferSeconds == 2.0);
+        }
+
+        // Seek must clear previous buffer
+        int clearsBeforeSeek = fakeStore.ClearedBufferIds.Count;
+        await session.SeekAsync(TimeSpan.FromSeconds(10));
+        Assert.True(fakeStore.ClearedBufferIds.Count > clearsBeforeSeek);
+
+        // Stop must clear active buffer
+        int clearsBeforeStop = fakeStore.ClearedBufferIds.Count;
+        await session.StopAsync();
+        Assert.True(fakeStore.ClearedBufferIds.Count > clearsBeforeStop);
+        Assert.Equal(0, fakeStore.CurrentTotalFrames);
+
+        // Start again and DisposeAsync directly to verify dispose clears buffer
+        await session.StartAsync("https://www.youtube.com/watch?v=dQw4w9WgXcQ", new AsciiRenderOptions { Columns = 40, TargetFps = 5 });
+        int clearsBeforeDispose = fakeStore.ClearedBufferIds.Count;
+        await session.DisposeAsync();
+        Assert.True(fakeStore.ClearedBufferIds.Count > clearsBeforeDispose);
+        Assert.Equal(0, fakeStore.CurrentTotalFrames);
+    }
+
+    [Fact]
+    public async Task VodReadAheadBuffer_MidStreamUnderrun_TransitionsStreamingToBufferingAndBackToStreaming()
+    {
+        var fakeStore = new FakeFrameBufferStore();
+        var resolver = new StubResolver((_, _) => Task.FromResult(CreateVideo(isDemo: false, hasAudio: true, duration: TimeSpan.FromSeconds(60))));
+        var channel = Channel.CreateUnbounded<RawVideoFrame>();
+
+        var frames = new StubFrameStream((_, _, _, _, _, ct) => ReadChannelAsync(channel, ct));
+
+        // TargetFps = 30 (~33ms/frame), PreRoll = 0.1s (3 frames), Resume = 0.1s (3 frames)
+        var bufferOptions = Options.Create(new FrameBufferOptions
+        {
+            TargetBufferSeconds = 2.0,
+            PreRollSeconds = 0.1,
+            ResumeBufferSeconds = 0.1
+        });
+
+        await using var session = new AsciiPlaybackSession(
+            resolver,
+            frames,
+            new AsciiConverter(),
+            NullLogger<AsciiPlaybackSession>.Instance,
+            frameBufferStore: fakeStore,
+            bufferOptions: bufferOptions);
+
+        var statusSequence = new List<PlaybackStatus>();
+        var sawFirstStreaming = false;
+        var rebufferingTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resumedStreamingTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var endedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        session.OnTelemetryChangedAsync += t =>
+        {
+            lock (statusSequence)
+            {
+                if (statusSequence.Count == 0 || statusSequence[^1] != t.Status)
+                {
+                    statusSequence.Add(t.Status);
+                }
+            }
+
+            if (t.Status == PlaybackStatus.Streaming)
+            {
+                if (!sawFirstStreaming)
+                {
+                    sawFirstStreaming = true;
+                }
+                else if (rebufferingTcs.Task.IsCompleted)
+                {
+                    resumedStreamingTcs.TrySetResult();
+                }
+            }
+            else if (t.Status == PlaybackStatus.Buffering && sawFirstStreaming)
+            {
+                rebufferingTcs.TrySetResult();
+            }
+            else if (t.Status == PlaybackStatus.Ended)
+            {
+                endedTcs.TrySetResult();
+            }
+
+            return Task.CompletedTask;
+        };
+
+        await session.StartAsync("https://www.youtube.com/watch?v=dQw4w9WgXcQ", new AsciiRenderOptions { Columns = 40, TargetFps = 30 });
+
+        // Enqueue initial 3 frames so pre-roll completes, then starve the channel to trigger underrun
+        for (int i = 0; i < 3; i++)
+        {
+            channel.Writer.TryWrite(CreateRawFrame(40, 11, TimeSpan.FromMilliseconds((i + 1) * 33)));
+        }
+
+        // Wait for consumer to drain the 3 frames and enter mid-stream Buffering
+        await rebufferingTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(PlaybackStatus.Buffering, session.Telemetry.Status);
+
+        // Replenish 3 more frames and complete the stream
+        for (int i = 3; i < 6; i++)
+        {
+            channel.Writer.TryWrite(CreateRawFrame(40, 11, TimeSpan.FromMilliseconds((i + 1) * 33)));
+        }
+        channel.Writer.TryComplete();
+
+        await resumedStreamingTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await endedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        lock (statusSequence)
+        {
+            // Expected transitions: Resolving -> Buffering -> Streaming -> Buffering -> Streaming -> Ended
+            int firstStreaming = statusSequence.IndexOf(PlaybackStatus.Streaming);
+            int rebuffer = statusSequence.IndexOf(PlaybackStatus.Buffering, firstStreaming + 1);
+            int secondStreaming = statusSequence.IndexOf(PlaybackStatus.Streaming, rebuffer + 1);
+            int ended = statusSequence.IndexOf(PlaybackStatus.Ended, secondStreaming + 1);
+
+            Assert.True(firstStreaming > 0, $"Unexpected status sequence: {string.Join(" -> ", statusSequence)}");
+            Assert.True(rebuffer > firstStreaming, $"Expected mid-stream Buffering after Streaming: {string.Join(" -> ", statusSequence)}");
+            Assert.True(secondStreaming > rebuffer, $"Expected Streaming resume after Buffering: {string.Join(" -> ", statusSequence)}");
+            Assert.True(ended > secondStreaming, $"Expected Ended after resumed Streaming: {string.Join(" -> ", statusSequence)}");
+        }
+    }
+
+    [Fact]
+    public async Task PauseAsync_WhileBuffering_TransitionsToPausedAndClearsBuffer()
+    {
+        var fakeStore = new FakeFrameBufferStore();
+        var resolver = new StubResolver((_, _) => Task.FromResult(CreateVideo(isDemo: false, hasAudio: true, duration: TimeSpan.FromSeconds(60))));
+        var channel = Channel.CreateUnbounded<RawVideoFrame>();
+
+        var frames = new StubFrameStream((_, _, _, _, _, ct) => ReadChannelAsync(channel, ct));
+
+        var bufferOptions = Options.Create(new FrameBufferOptions
+        {
+            TargetBufferSeconds = 5.0,
+            PreRollSeconds = 1.0, // 20 frames at 20 fps
+            ResumeBufferSeconds = 0.5
+        });
+
+        await using var session = new AsciiPlaybackSession(
+            resolver,
+            frames,
+            new AsciiConverter(),
+            NullLogger<AsciiPlaybackSession>.Instance,
+            frameBufferStore: fakeStore,
+            bufferOptions: bufferOptions);
+
+        await session.StartAsync("https://www.youtube.com/watch?v=dQw4w9WgXcQ", new AsciiRenderOptions { Columns = 40, TargetFps = 20 });
+
+        // Enqueue only 2 frames so session stays in Buffering
+        channel.Writer.TryWrite(CreateRawFrame(40, 11, TimeSpan.FromMilliseconds(50)));
+        channel.Writer.TryWrite(CreateRawFrame(40, 11, TimeSpan.FromMilliseconds(100)));
+        await fakeStore.WaitForEnqueueCountAsync(2, TimeSpan.FromSeconds(5));
+
+        Assert.Equal(PlaybackStatus.Buffering, session.Telemetry.Status);
+
+        await session.PauseAsync();
+
+        Assert.Equal(PlaybackStatus.Paused, session.Telemetry.Status);
+        Assert.Equal(0, session.Telemetry.BufferedFrames);
+        Assert.Equal(0, session.Telemetry.BufferedSeconds);
+        Assert.Equal(0, fakeStore.CurrentTotalFrames);
+        Assert.NotEmpty(fakeStore.ClearedBufferIds);
+    }
+
+    [Fact]
+    public async Task AudioClockSync_VideoBehindAudio_FastForwardsStaleFramesAndReportsNegativeDrift()
+    {
+        var fakeStore = new FakeFrameBufferStore();
+        var resolver = new StubResolver((_, _) => Task.FromResult(CreateVideo(isDemo: false, hasAudio: true, duration: TimeSpan.FromSeconds(60))));
+
+        // 12 frames at 20 fps (50ms apart): 0.05s .. 0.60s
+        var frames = new StubFrameStream((_, cols, rows, _, _, _) =>
+            YieldFramesAsync(
+                Enumerable.Range(1, 12)
+                    .Select(i => CreateRawFrame(cols, rows, TimeSpan.FromMilliseconds(i * 50)))
+                    .ToArray()));
+
+        var bufferOptions = Options.Create(new FrameBufferOptions
+        {
+            TargetBufferSeconds = 2.0,
+            PreRollSeconds = 0.5, // 10 frames buffered before streaming begins
+            ResumeBufferSeconds = 0.25
+        });
+
+        await using var session = new AsciiPlaybackSession(
+            resolver,
+            frames,
+            new AsciiConverter(),
+            NullLogger<AsciiPlaybackSession>.Instance,
+            frameBufferStore: fakeStore,
+            bufferOptions: bufferOptions);
+
+        var renderedTimestamps = new List<TimeSpan>();
+        var observedDrifts = new List<double>();
+        var endedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool reportedAudio = false;
+
+        session.OnTelemetryChangedAsync += t =>
+        {
+            lock (observedDrifts)
+            {
+                observedDrifts.Add(t.AudioSyncDriftMs);
+            }
+
+            if (t.Status == PlaybackStatus.Streaming && !reportedAudio)
+            {
+                reportedAudio = true;
+                // Audio is at 0.45s while next video frame is 0.05s => ~-400ms behind!
+                session.ReportAudioClock(0.45, isPlaying: true);
+            }
+
+            if (t.Status == PlaybackStatus.Ended)
+            {
+                endedTcs.TrySetResult();
+            }
+
+            return Task.CompletedTask;
+        };
+
+        session.OnFrameAsync += f =>
+        {
+            lock (renderedTimestamps)
+            {
+                renderedTimestamps.Add(f.Timestamp);
+            }
+
+            return Task.CompletedTask;
+        };
+
+        await session.StartAsync("https://www.youtube.com/watch?v=dQw4w9WgXcQ", new AsciiRenderOptions { Columns = 40, TargetFps = 20 });
+        await endedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(session.Telemetry.FramesDropped >= 3, $"Expected stale frames skipped during fast-forward catchup, dropped={session.Telemetry.FramesDropped}");
+        lock (renderedTimestamps)
+        {
+            // Should have jumped past the earliest stale frames rather than rendering all 12 sequentially
+            Assert.True(renderedTimestamps.Count < 10, $"Expected fast-forward to skip frames, rendered={renderedTimestamps.Count}");
+            Assert.True(renderedTimestamps[0] >= TimeSpan.FromMilliseconds(250), $"Expected first rendered frame to jump ahead, got {renderedTimestamps[0]}");
+        }
+
+        lock (observedDrifts)
+        {
+            Assert.Contains(observedDrifts, d => d < 0);
+        }
+    }
+
+    [Fact]
+    public async Task AudioClockSync_VideoAheadOfAudio_AppliesCorrectiveWaitAndReportsPositiveDrift()
+    {
+        var fakeStore = new FakeFrameBufferStore();
+        var resolver = new StubResolver((_, _) => Task.FromResult(CreateVideo(isDemo: false, hasAudio: true, duration: TimeSpan.FromSeconds(60))));
+
+        // 4 frames at 20 fps (50ms interval): 5.00s, 5.05s, 5.10s, 5.15s
+        var frames = new StubFrameStream((_, cols, rows, _, offset, _) =>
+            YieldFramesAsync(
+                Enumerable.Range(0, 4)
+                    .Select(i => CreateRawFrame(cols, rows, offset + TimeSpan.FromMilliseconds(i * 50)))
+                    .ToArray()));
+
+        var bufferOptions = Options.Create(new FrameBufferOptions
+        {
+            TargetBufferSeconds = 2.0,
+            PreRollSeconds = 0.2, // 4 frames
+            ResumeBufferSeconds = 0.1
+        });
+
+        await using var session = new AsciiPlaybackSession(
+            resolver,
+            frames,
+            new AsciiConverter(),
+            NullLogger<AsciiPlaybackSession>.Instance,
+            frameBufferStore: fakeStore,
+            bufferOptions: bufferOptions);
+
+        var observedDrifts = new List<double>();
+        var endedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool reportedAudio = false;
+
+        session.OnTelemetryChangedAsync += t =>
+        {
+            lock (observedDrifts)
+            {
+                observedDrifts.Add(t.AudioSyncDriftMs);
+            }
+
+            if (t.Status == PlaybackStatus.Streaming && !reportedAudio)
+            {
+                reportedAudio = true;
+                // Audio is at 4.20s while video frames are at 5.00s+ => ~+800ms ahead!
+                // Should add corrective wait up to frameIntervalMs * 1.5 (75ms) per frame.
+                session.ReportAudioClock(4.20, isPlaying: true);
+            }
+
+            if (t.Status == PlaybackStatus.Ended)
+            {
+                endedTcs.TrySetResult();
+            }
+
+            return Task.CompletedTask;
+        };
+
+        var sw = Stopwatch.StartNew();
+        await session.StartAsync(
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            new AsciiRenderOptions { Columns = 40, TargetFps = 20 },
+            startOffset: TimeSpan.FromSeconds(5));
+        await endedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        sw.Stop();
+
+        // Without corrective wait, 4 frames at 50ms take ~150ms. With +75ms wait per frame, takes >= ~350ms.
+        Assert.True(sw.ElapsedMilliseconds >= 260, $"Expected corrective wait to slow playback, elapsed={sw.ElapsedMilliseconds}ms");
+        Assert.Equal(0, session.Telemetry.FramesDropped);
+        Assert.Equal(4, session.Telemetry.FramesRendered);
+        lock (observedDrifts)
+        {
+            Assert.Contains(observedDrifts, d => d > 80.0);
+        }
+
+        // Also verify invalid/paused audio clock inputs are handled safely
+        session.ReportAudioClock(double.NaN, true);
+        session.ReportAudioClock(double.PositiveInfinity, true);
+        session.ReportAudioClock(-5.0, false);
+    }
+
+    private static async IAsyncEnumerable<RawVideoFrame> ReadChannelAsync(
+        Channel<RawVideoFrame> channel,
+        [EnumeratorCancellation] CancellationToken ct)
+    {
+        await foreach (RawVideoFrame frame in channel.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+        {
+            yield return frame;
+        }
+    }
+
+    private static async Task<Channel<RawVideoFrame>> WaitForChannelAsync(Func<Channel<RawVideoFrame>?> getter)
+    {
+        var sw = Stopwatch.StartNew();
+        while (sw.Elapsed < TimeSpan.FromSeconds(5))
+        {
+            Channel<RawVideoFrame>? ch = getter();
+            if (ch is not null)
+            {
+                return ch;
+            }
+
+            await Task.Delay(5);
+        }
+
+        throw new TimeoutException("Timed out waiting for stream channel creation.");
+    }
+
+    private sealed class FakeFrameBufferStore : IFrameBufferStore
+    {
+        private readonly object _gate = new();
+        private readonly Dictionary<string, Queue<BufferedRawFrame>> _buffers = new(StringComparer.Ordinal);
+        private readonly List<string> _clearedBufferIds = [];
+        private int _totalEnqueued;
+        private int _peakBufferedCount;
+        private readonly List<(int Target, TaskCompletionSource Tcs)> _enqueueWaiters = [];
+
+        public bool IsDistributed => true;
+
+        public int PeakBufferedCount
+        {
+            get { lock (_gate) { return _peakBufferedCount; } }
+        }
+
+        public int CurrentTotalFrames
+        {
+            get { lock (_gate) { return _buffers.Values.Sum(q => q.Count); } }
+        }
+
+        public IReadOnlyList<string> ClearedBufferIds
+        {
+            get { lock (_gate) { return _clearedBufferIds.ToArray(); } }
+        }
+
+        public Task WaitForEnqueueCountAsync(int count, TimeSpan timeout)
+        {
+            TaskCompletionSource tcs;
+            lock (_gate)
+            {
+                if (_totalEnqueued >= count)
+                {
+                    return Task.CompletedTask;
+                }
+
+                tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _enqueueWaiters.Add((count, tcs));
+            }
+
+            return tcs.Task.WaitAsync(timeout);
+        }
+
+        public Task EnqueueAsync(string bufferId, BufferedRawFrame frame, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_gate)
+            {
+                if (!_buffers.TryGetValue(bufferId, out Queue<BufferedRawFrame>? q))
+                {
+                    q = new Queue<BufferedRawFrame>();
+                    _buffers[bufferId] = q;
+                }
+
+                q.Enqueue(frame);
+                _totalEnqueued++;
+                if (q.Count > _peakBufferedCount)
+                {
+                    _peakBufferedCount = q.Count;
+                }
+
+                for (int i = _enqueueWaiters.Count - 1; i >= 0; i--)
+                {
+                    if (_totalEnqueued >= _enqueueWaiters[i].Target)
+                    {
+                        _enqueueWaiters[i].Tcs.TrySetResult();
+                        _enqueueWaiters.RemoveAt(i);
+                    }
+                }
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public Task<BufferedRawFrame?> TryDequeueAsync(string bufferId, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_gate)
+            {
+                if (_buffers.TryGetValue(bufferId, out Queue<BufferedRawFrame>? q) && q.Count > 0)
+                {
+                    return Task.FromResult<BufferedRawFrame?>(q.Dequeue());
+                }
+            }
+
+            return Task.FromResult<BufferedRawFrame?>(null);
+        }
+
+        public Task<long> GetBufferedCountAsync(string bufferId, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_gate)
+            {
+                return Task.FromResult(_buffers.TryGetValue(bufferId, out Queue<BufferedRawFrame>? q) ? (long)q.Count : 0L);
+            }
+        }
+
+        public Task ClearAsync(string bufferId, CancellationToken cancellationToken = default)
+        {
+            lock (_gate)
+            {
+                _buffers.Remove(bufferId);
+                _clearedBufferIds.Add(bufferId);
+            }
+
+            return Task.CompletedTask;
+        }
     }
 
     private static async IAsyncEnumerable<RawVideoFrame> YieldFramesAsync(

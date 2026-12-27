@@ -36,7 +36,11 @@ public sealed class StreamHudTests : BunitContext
         int rows = 32,
         double averageConversionMs = 2.4,
         TimeSpan? elapsed = null,
-        VideoInfo? video = null) => new(
+        VideoInfo? video = null,
+        double bufferedSeconds = 0,
+        double targetBufferSeconds = 0,
+        int bufferedFrames = 0,
+        double audioSyncDriftMs = 0) => new(
         Status: status,
         ActualFps: actualFps,
         TargetFps: targetFps,
@@ -47,7 +51,11 @@ public sealed class StreamHudTests : BunitContext
         AverageConversionMs: averageConversionMs,
         Elapsed: elapsed ?? TimeSpan.FromSeconds(42),
         CurrentVideo: video,
-        ErrorMessage: null);
+        ErrorMessage: null,
+        BufferedSeconds: bufferedSeconds,
+        TargetBufferSeconds: targetBufferSeconds,
+        BufferedFrames: bufferedFrames,
+        AudioSyncDriftMs: audioSyncDriftMs);
 
     // =========================================================================
     // Video Metadata
@@ -274,5 +282,59 @@ public sealed class StreamHudTests : BunitContext
         Assert.Equal(expectedShowFill ? 1 : 0, cut.FindAll(".hud-live-bar-fill").Count);
         Assert.Equal(expectedLiveTag, cut.Find(".hud-live-tag").TextContent.Trim());
         Assert.Equal("00:12", cut.Find(".hud-timeline-row .hud-time").TextContent.Trim());
+    }
+
+    // =========================================================================
+    // Buffer Telemetry Metric & Seek Timeline Buffer Bar
+    // =========================================================================
+
+    [Fact]
+    public void BufferMetric_WhenBufferTelemetryActive_RendersBufferMetricAndTimelineBar()
+    {
+        var vm = new StreamHudViewModel(_ => Task.CompletedTask);
+        var video = CreateVideo(duration: TimeSpan.FromSeconds(200));
+
+        vm.UpdateTelemetry(CreateTelemetry(
+            status: PlaybackStatus.Streaming,
+            elapsed: TimeSpan.FromSeconds(40),
+            video: video,
+            bufferedSeconds: 12.5,
+            targetBufferSeconds: 15,
+            bufferedFrames: 250,
+            audioSyncDriftMs: 14.4));
+
+        var cut = Render<StreamHud>(p => p.Add(c => c.ViewModel, vm));
+
+        var metrics = cut.FindAll(".hud-metrics .hud-metric");
+        Assert.Equal(5, metrics.Count);
+
+        var bufferMetric = cut.Find(".hud-metric-buffer");
+        Assert.Equal("BUFFER", bufferMetric.QuerySelector(".hud-metric-label")!.TextContent.Trim());
+        Assert.Equal("12.5s", bufferMetric.QuerySelector(".hud-metric-value")!.TextContent.Trim());
+        Assert.True(bufferMetric.QuerySelector(".hud-metric-value")!.ClassList.Contains("good"));
+        Assert.Equal("/ 15s", bufferMetric.QuerySelector(".hud-metric-sub")!.TextContent.Trim());
+        Assert.Contains("250 frames", bufferMetric.GetAttribute("title"));
+        Assert.Contains("+14 ms", bufferMetric.GetAttribute("title"));
+
+        // (40 + 12.5) / 200 * 100 = 26.25%
+        var bufferBar = cut.Find(".hud-seek-track .hud-seek-buffer");
+        Assert.Contains("width: 26.25%;", bufferBar.GetAttribute("style"));
+    }
+
+    [Fact]
+    public void BufferMetric_WhenBufferingStatus_AppliesWarnClass()
+    {
+        var vm = new StreamHudViewModel(_ => Task.CompletedTask);
+        vm.UpdateTelemetry(CreateTelemetry(
+            status: PlaybackStatus.Buffering,
+            bufferedSeconds: 2.0,
+            targetBufferSeconds: 15,
+            bufferedFrames: 40));
+
+        var cut = Render<StreamHud>(p => p.Add(c => c.ViewModel, vm));
+        var bufferValue = cut.Find(".hud-metric-buffer .hud-metric-value");
+
+        Assert.Equal("2.0s", bufferValue.TextContent.Trim());
+        Assert.True(bufferValue.ClassList.Contains("warn"));
     }
 }

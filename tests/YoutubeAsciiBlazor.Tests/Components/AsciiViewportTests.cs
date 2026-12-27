@@ -12,7 +12,10 @@ public sealed class AsciiViewportTests : BunitContext
     private static StreamTelemetry CreateTelemetry(
         PlaybackStatus status,
         double actualFps = 0,
-        string? errorMessage = null) =>
+        string? errorMessage = null,
+        double bufferedSeconds = 0,
+        double targetBufferSeconds = 0,
+        int bufferedFrames = 0) =>
         new(
             Status: status,
             ActualFps: actualFps,
@@ -24,7 +27,10 @@ public sealed class AsciiViewportTests : BunitContext
             AverageConversionMs: 1.2,
             Elapsed: TimeSpan.Zero,
             CurrentVideo: null,
-            ErrorMessage: errorMessage);
+            ErrorMessage: errorMessage,
+            BufferedSeconds: bufferedSeconds,
+            TargetBufferSeconds: targetBufferSeconds,
+            BufferedFrames: bufferedFrames);
 
     [Fact]
     public void SurfaceRefs_ReturnsCapturedNonDefaultDistinctElementReferences()
@@ -75,6 +81,7 @@ public sealed class AsciiViewportTests : BunitContext
     [Theory]
     [InlineData(PlaybackStatus.Idle, 0.0, "idle", "STANDBY")]
     [InlineData(PlaybackStatus.Resolving, 0.0, "resolving", "RESOLVING")]
+    [InlineData(PlaybackStatus.Buffering, 0.0, "buffering", "BUFFERING")]
     [InlineData(PlaybackStatus.Streaming, 19.8, "live", "LIVE 19.8 FPS")]
     [InlineData(PlaybackStatus.Paused, 0.0, "paused", "PAUSED")]
     [InlineData(PlaybackStatus.Error, 0.0, "error", "ERROR")]
@@ -312,5 +319,36 @@ public sealed class AsciiViewportTests : BunitContext
         Assert.Empty(cut.FindAll(".splash-art"));
         Assert.Empty(cut.FindAll(".resolving-spinner"));
         Assert.Empty(cut.FindAll(".error-banner"));
+    }
+
+    [Fact]
+    public void BufferingOverlay_RendersBufferingTitleSpinnerAndProgressSubtitleUntilFrameArrives()
+    {
+        var vm = new ViewportViewModel();
+        vm.UpdateState(
+            CreateTelemetry(PlaybackStatus.Buffering, bufferedSeconds: 3.5, targetBufferSeconds: 15, bufferedFrames: 70),
+            new AsciiRenderOptions(),
+            hasFrame: false);
+
+        var cut = Render<AsciiViewport>(p => p.Add(c => c.ViewModel, vm));
+
+        Assert.Single(cut.FindAll(".viewport-overlay"));
+        var spinner = cut.Find(".resolving-spinner");
+        Assert.Contains("is-buffering", spinner.ClassList);
+        Assert.Equal("BUFFERING STREAM", cut.Find(".resolving-title").TextContent);
+        Assert.Equal(
+            "Pre-rolling frames into Redis buffer (3.5s / 15s)...",
+            cut.Find(".resolving-sub").TextContent);
+
+        // Once a frame is rendered, buffering overlay hides while badge stays BUFFERING
+        vm.UpdateState(
+            CreateTelemetry(PlaybackStatus.Buffering, bufferedSeconds: 3.5, targetBufferSeconds: 15),
+            new AsciiRenderOptions(),
+            hasFrame: true);
+        cut.Render();
+
+        Assert.Empty(cut.FindAll(".viewport-overlay"));
+        Assert.Contains("buffering", cut.Find(".viewport-badge").ClassList);
+        Assert.Equal("BUFFERING", cut.Find(".viewport-badge").QuerySelectorAll("span")[1].TextContent);
     }
 }

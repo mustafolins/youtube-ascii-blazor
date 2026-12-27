@@ -66,28 +66,35 @@ public sealed class ViewportViewModel(Func<Task>? retryAsync = null) : ViewModel
         !_searchState.IsSearching &&
         !_searchState.HasError;
 
-    /// <summary>Gets a value indicating whether the searching/resolving spinner overlay should be shown.</summary>
+    /// <summary>Gets a value indicating whether the searching/resolving/buffering spinner overlay should be shown.</summary>
     public bool ShowResolvingOverlay =>
-        (_telemetry.Status == PlaybackStatus.Resolving || _searchState.IsSearching) &&
+        (_telemetry.Status is PlaybackStatus.Resolving or PlaybackStatus.Buffering || _searchState.IsSearching) &&
         !_hasFrame;
 
     /// <summary>Gets a value indicating whether the viewport is specifically showing the YouTube search spinner overlay.</summary>
     public bool ShowSearchingOverlay => _searchState.IsSearching && !_hasFrame;
 
+    /// <summary>Gets a value indicating whether the viewport is currently in the stream pre-roll buffering state.</summary>
+    public bool IsBuffering => !_searchState.IsSearching && _telemetry.Status == PlaybackStatus.Buffering;
+
     /// <summary>Gets a value indicating whether the error banner overlay should be shown.</summary>
     public bool ShowErrorOverlay => _telemetry.Status == PlaybackStatus.Error || _searchState.HasError;
 
-    /// <summary>Gets the heading displayed in the searching/resolving overlay.</summary>
+    /// <summary>Gets the heading displayed in the searching/resolving/buffering overlay.</summary>
     public string ResolvingOverlayTitle => _searchState.IsSearching
         ? "SEARCHING YOUTUBE"
-        : "RESOLVING VIDEO STREAM";
+        : _telemetry.Status == PlaybackStatus.Buffering
+            ? "BUFFERING STREAM"
+            : "RESOLVING VIDEO STREAM";
 
-    /// <summary>Gets the subtitle displayed in the searching/resolving overlay.</summary>
+    /// <summary>Gets the subtitle displayed in the searching/resolving/buffering overlay.</summary>
     public string ResolvingOverlaySubtitle => _searchState.IsSearching
         ? (!string.IsNullOrWhiteSpace(_searchState.ActiveQuery)
             ? $"Finding playable videos for \"{_searchState.ActiveQuery}\"..."
             : "Finding playable YouTube videos...")
-        : "Negotiating media source and warming up FFmpeg raw RGB24 pipeline...";
+        : _telemetry.Status == PlaybackStatus.Buffering
+            ? FormatBufferingSubtitle(_telemetry)
+            : "Negotiating media source and warming up FFmpeg raw RGB24 pipeline...";
 
     /// <summary>Gets the CSS class corresponding to the active viewport color theme.</summary>
     public string ThemeCssClass => _options.Theme switch
@@ -109,6 +116,7 @@ public sealed class ViewportViewModel(Func<Task>? retryAsync = null) : ViewModel
                 : _telemetry.Status switch
                 {
                     PlaybackStatus.Streaming => "live",
+                    PlaybackStatus.Buffering => "buffering",
                     PlaybackStatus.Paused => "paused",
                     PlaybackStatus.Resolving => "resolving",
                     PlaybackStatus.Error => "error",
@@ -125,6 +133,7 @@ public sealed class ViewportViewModel(Func<Task>? retryAsync = null) : ViewModel
                 : _telemetry.Status switch
                 {
                     PlaybackStatus.Streaming => $"LIVE {_telemetry.ActualFps.ToString("0.0", CultureInfo.InvariantCulture)} FPS",
+                    PlaybackStatus.Buffering => "BUFFERING",
                     PlaybackStatus.Paused => "PAUSED",
                     PlaybackStatus.Resolving => "RESOLVING",
                     PlaybackStatus.Error => "ERROR",
@@ -171,5 +180,22 @@ public sealed class ViewportViewModel(Func<Task>? retryAsync = null) : ViewModel
     internal void SetHasFrameSilent(bool hasFrame)
     {
         _hasFrame = hasFrame;
+    }
+
+    private static string FormatBufferingSubtitle(StreamTelemetry telemetry)
+    {
+        if (telemetry.TargetBufferSeconds > 0)
+        {
+            string buffered = Math.Max(0, telemetry.BufferedSeconds).ToString("0.0", CultureInfo.InvariantCulture);
+            string target = telemetry.TargetBufferSeconds.ToString("0.#", CultureInfo.InvariantCulture);
+            return $"Pre-rolling frames into Redis buffer ({buffered}s / {target}s)...";
+        }
+
+        if (telemetry.BufferedFrames > 0)
+        {
+            return $"Pre-rolling frames into Redis buffer ({telemetry.BufferedFrames} frames)...";
+        }
+
+        return "Pre-rolling frames into Redis buffer...";
     }
 }

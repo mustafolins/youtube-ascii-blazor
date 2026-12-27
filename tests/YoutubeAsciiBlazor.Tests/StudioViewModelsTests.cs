@@ -49,7 +49,11 @@ public class StudioViewModelsTests
         double averageConversionMs = 1.5,
         TimeSpan? elapsed = null,
         VideoInfo? video = null,
-        string? errorMessage = null) =>
+        string? errorMessage = null,
+        double bufferedSeconds = 0,
+        double targetBufferSeconds = 0,
+        int bufferedFrames = 0,
+        double audioSyncDriftMs = 0) =>
         new(
             Status: status,
             ActualFps: actualFps,
@@ -61,7 +65,11 @@ public class StudioViewModelsTests
             AverageConversionMs: averageConversionMs,
             Elapsed: elapsed ?? TimeSpan.Zero,
             CurrentVideo: video,
-            ErrorMessage: errorMessage);
+            ErrorMessage: errorMessage,
+            BufferedSeconds: bufferedSeconds,
+            TargetBufferSeconds: targetBufferSeconds,
+            BufferedFrames: bufferedFrames,
+            AudioSyncDriftMs: audioSyncDriftMs);
 
     private static AsciiFrame CreateFrame(
         long frameNumber = 1,
@@ -228,11 +236,12 @@ public class StudioViewModelsTests
     [Theory]
     [InlineData(PlaybackStatus.Idle, 0.0, "STANDBY", "idle")]
     [InlineData(PlaybackStatus.Resolving, 0.0, "RESOLVING", "resolving")]
+    [InlineData(PlaybackStatus.Buffering, 0.0, "BUFFERING", "buffering")]
     [InlineData(PlaybackStatus.Streaming, 19.75, "LIVE 19.8 FPS", "live")]
     [InlineData(PlaybackStatus.Paused, 0.0, "PAUSED", "paused")]
     [InlineData(PlaybackStatus.Ended, 0.0, "ENDED", "ended")]
     [InlineData(PlaybackStatus.Error, 0.0, "ERROR", "error")]
-    public void Viewport_BadgeTextAndCssClass_CoverAllSixPlaybackStatuses(
+    public void Viewport_BadgeTextAndCssClass_CoverAllSevenPlaybackStatuses(
         PlaybackStatus status,
         double actualFps,
         string expectedText,
@@ -284,6 +293,40 @@ public class StudioViewModelsTests
 
         await vm.RetryAsync();
         Assert.Equal(1, retryCount);
+    }
+
+    [Fact]
+    public void Viewport_BufferingStatus_ShowsBufferingOverlayAndProgressSubtitles()
+    {
+        var vm = new ViewportViewModel();
+
+        vm.UpdateState(
+            CreateTelemetry(PlaybackStatus.Buffering, bufferedSeconds: 4.2, targetBufferSeconds: 15),
+            new AsciiRenderOptions(),
+            hasFrame: false);
+
+        Assert.True(vm.IsBuffering);
+        Assert.True(vm.ShowResolvingOverlay);
+        Assert.Equal("BUFFERING STREAM", vm.ResolvingOverlayTitle);
+        Assert.Equal("Pre-rolling frames into Redis buffer (4.2s / 15s)...", vm.ResolvingOverlaySubtitle);
+
+        vm.UpdateState(
+            CreateTelemetry(PlaybackStatus.Buffering, bufferedFrames: 32),
+            new AsciiRenderOptions(),
+            hasFrame: false);
+        Assert.Equal("Pre-rolling frames into Redis buffer (32 frames)...", vm.ResolvingOverlaySubtitle);
+
+        vm.UpdateState(
+            CreateTelemetry(PlaybackStatus.Buffering),
+            new AsciiRenderOptions(),
+            hasFrame: false);
+        Assert.Equal("Pre-rolling frames into Redis buffer...", vm.ResolvingOverlaySubtitle);
+
+        vm.UpdateState(
+            CreateTelemetry(PlaybackStatus.Buffering, bufferedSeconds: 5, targetBufferSeconds: 15),
+            new AsciiRenderOptions(),
+            hasFrame: true);
+        Assert.False(vm.ShowResolvingOverlay);
     }
 
     // =========================================================================
@@ -395,6 +438,60 @@ public class StudioViewModelsTests
         Assert.Equal(TimeSpan.Zero, seeks[1]);
     }
 
+    [Fact]
+    public void StreamHud_BufferMetricsAndTimelinePercent_FormatAndClampCorrectly()
+    {
+        var vm = new StreamHudViewModel(_ => Task.CompletedTask);
+
+        // Idle without buffer telemetry
+        vm.UpdateTelemetry(StreamTelemetry.Initial());
+        Assert.False(vm.ShowBufferMetric);
+        Assert.Equal("—", vm.BufferedSecondsText);
+        Assert.Equal(string.Empty, vm.BufferTargetText);
+        Assert.Equal(0, vm.BufferedTimelinePercent);
+        Assert.Equal("—", vm.AudioDriftText);
+
+        // Seekable VOD with active buffer & audio drift
+        var vod = CreateVideo(duration: TimeSpan.FromSeconds(100), audioStreamUrl: "https://cdn.example.com/a.webm");
+        vm.UpdateTelemetry(CreateTelemetry(
+            PlaybackStatus.Streaming,
+            elapsed: TimeSpan.FromSeconds(30),
+            video: vod,
+            bufferedSeconds: 12.5,
+            targetBufferSeconds: 15,
+            bufferedFrames: 250,
+            audioSyncDriftMs: -18.6));
+
+        Assert.True(vm.ShowBufferMetric);
+        Assert.Equal("12.5s", vm.BufferedSecondsText);
+        Assert.Equal("/ 15s", vm.BufferTargetText);
+        Assert.Equal("good", vm.BufferColorClass);
+        Assert.Equal(42.5, vm.BufferedTimelinePercent, 3);
+        Assert.Equal("-19 ms", vm.AudioDriftText);
+
+        // Clamps BufferedTimelinePercent at 100% near end of VOD
+        vm.UpdateTelemetry(CreateTelemetry(
+            PlaybackStatus.Streaming,
+            elapsed: TimeSpan.FromSeconds(95),
+            video: vod,
+            bufferedSeconds: 20,
+            targetBufferSeconds: 15,
+            audioSyncDriftMs: 7.4));
+        Assert.Equal(100, vm.BufferedTimelinePercent);
+        Assert.Equal("+7 ms", vm.AudioDriftText);
+
+        // Non-seekable live stream reports 0% timeline buffer
+        vm.UpdateTelemetry(CreateTelemetry(
+            PlaybackStatus.Buffering,
+            video: CreateVideo(duration: null, audioStreamUrl: null),
+            bufferedSeconds: 1.5,
+            targetBufferSeconds: 15));
+        Assert.True(vm.ShowBufferMetric);
+        Assert.Equal("warn", vm.BufferColorClass);
+        Assert.Equal(0, vm.BufferedTimelinePercent);
+        Assert.Equal("—", vm.AudioDriftText);
+    }
+
     // =========================================================================
     // ControlDeckViewModel Tests
     // =========================================================================
@@ -417,6 +514,7 @@ public class StudioViewModelsTests
     [InlineData(PlaybackStatus.Idle, false, false, "\u25B6 Play")]
     [InlineData(PlaybackStatus.Idle, true, true, "\u25B6 Play")]
     [InlineData(PlaybackStatus.Resolving, true, false, "\u25B6 Play")]
+    [InlineData(PlaybackStatus.Buffering, false, true, "\u275A\u275A Pause")]
     [InlineData(PlaybackStatus.Streaming, false, true, "\u275A\u275A Pause")]
     [InlineData(PlaybackStatus.Paused, false, true, "\u25B6 Resume")]
     [InlineData(PlaybackStatus.Ended, false, true, "\u25B6 Play")]
@@ -441,6 +539,11 @@ public class StudioViewModelsTests
 
         Assert.Equal(expectedCanToggle, vm.CanTogglePlayPause);
         Assert.Equal(expectedLabel, vm.PlayPauseLabel);
+        if (status == PlaybackStatus.Buffering)
+        {
+            Assert.True(vm.CanStop);
+            Assert.Equal("btn", vm.PlayPauseButtonClass);
+        }
     }
 
     [Fact]
@@ -696,9 +799,13 @@ public class StudioViewModelsTests
 
         Assert.Equal(0, propertyChangedCount);
         Assert.True(vm.HasFrame);
-        Assert.Equal(20, interop.MonoRenderCalls.Count);
-        Assert.Equal("FRAME-1", interop.MonoRenderCalls[0].Text);
-        Assert.Equal(" .:-=+*#%@", interop.MonoRenderCalls[0].RampChars);
+        Assert.Equal(20, interop.MonoEnqueueCalls.Count);
+        Assert.Equal("FRAME-1", interop.MonoEnqueueCalls[0].Text);
+        Assert.Equal(" .:-=+*#%@", interop.MonoEnqueueCalls[0].RampChars);
+        Assert.Equal(2500.0, interop.MonoEnqueueCalls[0].TimestampMs, 3);
+        Assert.Equal(20, interop.MonoEnqueueCalls[0].TargetFps);
+        Assert.Equal(1, interop.MonoEnqueueCalls[0].Generation);
+        Assert.Empty(interop.MonoRenderCalls);
 
         // Audio started exactly once for this generation with matching token & timestamp
         Assert.Single(interop.PlayAudioCalls);
@@ -724,9 +831,74 @@ public class StudioViewModelsTests
         await session.EmitFrameAsync(CreateFrame(frameNumber: 1, text: "AB", columns: 2, rows: 1, rgbBytes: rgb));
 
         Assert.Equal(0, propertyChangedCount);
-        Assert.Single(interop.ColorRenderCalls);
-        Assert.Equal(rgb, interop.ColorRenderCalls[0].RgbBytes);
+        Assert.Single(interop.ColorEnqueueCalls);
+        Assert.Equal(rgb, interop.ColorEnqueueCalls[0].RgbBytes);
+        Assert.Equal(1250.0, interop.ColorEnqueueCalls[0].TimestampMs, 3);
+        Assert.Empty(interop.ColorRenderCalls);
+        Assert.Empty(interop.MonoEnqueueCalls);
         Assert.Empty(interop.MonoRenderCalls);
+    }
+
+    [Fact]
+    public async Task Studio_FrameGenerationFlushesOnStartPauseSeekAndStop_AndPausesFromBuffering()
+    {
+        var (vm, session, _, _, _, interop) = CreateStudio();
+        await using var _ = vm;
+
+        await vm.InitializeAsync();
+        var video = CreateVideo(audioStreamUrl: "https://cdn.example.com/audio.webm");
+
+        // Start increments generation to 1 and flushes
+        await vm.StartStreamAsync(video.SourceInput);
+        Assert.Equal(1, interop.FlushFrameBufferCalls);
+        await session.EmitFrameAsync(CreateFrame(frameNumber: 1, text: "G1"));
+        Assert.Equal(1, interop.MonoEnqueueCalls[^1].Generation);
+
+        // Pause from Buffering increments generation to 2 and flushes
+        await session.EmitTelemetryAsync(CreateTelemetry(PlaybackStatus.Buffering, video: video));
+        await vm.TogglePlayPauseAsync();
+        Assert.Equal(1, session.PauseCalls);
+        Assert.Equal(1, interop.PauseAudioCalls);
+        Assert.Equal(2, interop.FlushFrameBufferCalls);
+
+        await session.EmitFrameAsync(CreateFrame(frameNumber: 2, text: "G2"));
+        Assert.Equal(2, interop.MonoEnqueueCalls[^1].Generation);
+
+        // Seek increments generation to 3 and flushes
+        await vm.SeekAsync(TimeSpan.FromSeconds(15));
+        Assert.Equal(3, interop.FlushFrameBufferCalls);
+        await session.EmitFrameAsync(CreateFrame(frameNumber: 3, text: "G3"));
+        Assert.Equal(3, interop.MonoEnqueueCalls[^1].Generation);
+
+        // Stop increments generation to 4 and flushes
+        await vm.StopAsync();
+        Assert.Equal(4, interop.FlushFrameBufferCalls);
+    }
+
+    [Fact]
+    public async Task Studio_TelemetryChanged_QueriesAndForwardsAudioClockOnlyWhenStreamingWithAudio()
+    {
+        var (vm, session, _, _, _, interop) = CreateStudio();
+        await using var _ = vm;
+
+        await vm.InitializeAsync();
+        interop.NextAudioClock = new AudioClockSnapshot(CurrentTimeSeconds: 18.75, IsPlaying: true, IsBuffering: false, BufferedSeconds: 9.0);
+
+        var videoWithAudio = CreateVideo(audioStreamUrl: "https://cdn.example.com/audio.webm");
+        var videoWithoutAudio = CreateVideo(isSyntheticDemo: true, audioStreamUrl: null);
+
+        // Buffering or Paused or video without audio should NOT query audio clock
+        await session.EmitTelemetryAsync(CreateTelemetry(PlaybackStatus.Buffering, video: videoWithAudio));
+        await session.EmitTelemetryAsync(CreateTelemetry(PlaybackStatus.Paused, video: videoWithAudio));
+        await session.EmitTelemetryAsync(CreateTelemetry(PlaybackStatus.Streaming, video: videoWithoutAudio));
+        Assert.Equal(0, interop.GetAudioClockCalls);
+        Assert.Empty(session.AudioClockReports);
+
+        // Streaming with audio queries GetAudioClockAsync and forwards to session.ReportAudioClock
+        await session.EmitTelemetryAsync(CreateTelemetry(PlaybackStatus.Streaming, actualFps: 20, video: videoWithAudio));
+        Assert.Equal(1, interop.GetAudioClockCalls);
+        Assert.Single(session.AudioClockReports);
+        Assert.Equal((18.75, true), session.AudioClockReports[0]);
     }
 
     [Fact]
@@ -1337,6 +1509,10 @@ public class StudioViewModelsTests
         public int StopCalls { get; private set; }
         public List<TimeSpan> SeekCalls { get; } = [];
         public List<AsciiRenderOptions> UpdateOptionsCalls { get; } = [];
+        public List<(double PositionSeconds, bool IsPlaying)> AudioClockReports { get; } = [];
+
+        public void ReportAudioClock(double playbackPositionSeconds, bool isPlaying) =>
+            AudioClockReports.Add((playbackPositionSeconds, isPlaying));
 
         public void SetLatestFrame(AsciiFrame? frame) => LatestFrame = frame;
 
@@ -1495,11 +1671,36 @@ public class StudioViewModelsTests
             BackgroundMode BackgroundMode,
             int BacklightStrength);
 
+        public sealed record MonoEnqueueCall(
+            string Text,
+            int Columns,
+            int Rows,
+            ColorTheme Theme,
+            string RampChars,
+            BackgroundMode BackgroundMode,
+            int BacklightStrength,
+            double TimestampMs,
+            int TargetFps,
+            int Generation);
+
+        public sealed record ColorEnqueueCall(
+            string Text,
+            byte[] RgbBytes,
+            int Columns,
+            int Rows,
+            BackgroundMode BackgroundMode,
+            int BacklightStrength,
+            double TimestampMs,
+            int TargetFps,
+            int Generation);
+
         public sealed record PlayAudioCall(string Url, double NormalizedVolume, bool Muted);
         public sealed record DownloadCall(string Filename, string Text);
 
         public List<MonoRenderCall> MonoRenderCalls { get; } = [];
         public List<ColorRenderCall> ColorRenderCalls { get; } = [];
+        public List<MonoEnqueueCall> MonoEnqueueCalls { get; } = [];
+        public List<ColorEnqueueCall> ColorEnqueueCalls { get; } = [];
         public List<PlayAudioCall> PlayAudioCalls { get; } = [];
         public List<string> CopyCalls { get; } = [];
         public List<DownloadCall> DownloadCalls { get; } = [];
@@ -1507,6 +1708,8 @@ public class StudioViewModelsTests
         public List<bool> SetMutedCalls { get; } = [];
 
         public int ClearViewportCalls { get; private set; }
+        public int FlushFrameBufferCalls { get; private set; }
+        public int GetAudioClockCalls { get; private set; }
         public int FullscreenCalls { get; private set; }
         public int UnlockAudioCalls { get; private set; }
         public int PauseAudioCalls { get; private set; }
@@ -1518,6 +1721,7 @@ public class StudioViewModelsTests
         public bool FullscreenResult { get; set; }
         public AudioPlayResult? DefaultPlayAudioResult { get; set; } = new(Started: true, AutoplayBlocked: false);
         public Task<AudioPlayResult?>? NextPlayAudioTask { get; set; }
+        public AudioClockSnapshot? NextAudioClock { get; set; }
 
         public Task RegisterShortcutsAsync<T>(DotNetObjectReference<T> dotNetRef) where T : class
         {
@@ -1622,6 +1826,53 @@ public class StudioViewModelsTests
         {
             SetMutedCalls.Add(muted);
             return Task.FromResult<AudioPlayResult?>(new AudioPlayResult(Started: !muted, AutoplayBlocked: false));
+        }
+
+        public Task EnqueueColorFrameAsync(
+            ViewportSurfaces surfaces,
+            string text,
+            byte[] rgbBytes,
+            int columns,
+            int rows,
+            BackgroundMode backgroundMode,
+            int backlightStrength,
+            double timestampMs,
+            int targetFps,
+            int generation)
+        {
+            ColorEnqueueCalls.Add(new ColorEnqueueCall(
+                text, rgbBytes, columns, rows, backgroundMode, backlightStrength, timestampMs, targetFps, generation));
+            return Task.CompletedTask;
+        }
+
+        public Task EnqueueMonoFrameAsync(
+            ViewportSurfaces surfaces,
+            string text,
+            int columns,
+            int rows,
+            ColorTheme theme,
+            string rampChars,
+            BackgroundMode backgroundMode,
+            int backlightStrength,
+            double timestampMs,
+            int targetFps,
+            int generation)
+        {
+            MonoEnqueueCalls.Add(new MonoEnqueueCall(
+                text, columns, rows, theme, rampChars, backgroundMode, backlightStrength, timestampMs, targetFps, generation));
+            return Task.CompletedTask;
+        }
+
+        public Task FlushFrameBufferAsync()
+        {
+            FlushFrameBufferCalls++;
+            return Task.CompletedTask;
+        }
+
+        public Task<AudioClockSnapshot?> GetAudioClockAsync()
+        {
+            GetAudioClockCalls++;
+            return Task.FromResult(NextAudioClock);
         }
     }
 

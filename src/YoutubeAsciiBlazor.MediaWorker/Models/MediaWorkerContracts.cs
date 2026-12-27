@@ -10,6 +10,10 @@ namespace YoutubeAsciiBlazor.MediaWorker.Models;
 /// <param name="TargetFps">Target output frame rate.</param>
 /// <param name="StartOffsetSeconds">Seek offset in seconds for non-synthetic streams.</param>
 /// <param name="HttpHeaders">Optional HTTP request headers passed to FFmpeg.</param>
+/// <param name="RealTimePacing">
+/// When <see langword="true"/>, passes <c>-re</c> so FFmpeg paces decoding at native real-time speed.
+/// When <see langword="false"/> for non-synthetic VOD streams, omits <c>-re</c> so FFmpeg burst-decodes frames into the read-ahead buffer.
+/// </param>
 public sealed record FrameStreamRequest(
     string StreamUrl,
     bool IsSyntheticDemo,
@@ -17,7 +21,8 @@ public sealed record FrameStreamRequest(
     int Rows,
     int TargetFps,
     double StartOffsetSeconds = 0,
-    Dictionary<string, string>? HttpHeaders = null
+    Dictionary<string, string>? HttpHeaders = null,
+    bool RealTimePacing = true
 );
 
 /// <summary>

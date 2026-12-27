@@ -43,6 +43,7 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
     private bool _audioStartedForGeneration = true;
     private bool _pendingAudioArm;
     private int _audioGeneration;
+    private int _frameGeneration;
 
     private bool _initialized;
     private volatile bool _disposed;
@@ -319,6 +320,8 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
         switch (_telemetry.Status)
         {
             case PlaybackStatus.Streaming:
+            case PlaybackStatus.Buffering:
+                await AdvanceAndFlushFrameBufferAsync();
                 DisarmAudioGeneration();
                 await _browserInterop.PauseAudioAsync();
                 await _session.PauseAsync();
@@ -381,6 +384,7 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
             return;
         }
 
+        await AdvanceAndFlushFrameBufferAsync();
         DisarmAudioGeneration();
         await _browserInterop.PauseAudioAsync();
         await _browserInterop.UnlockAudioAsync();
@@ -735,7 +739,7 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
             }
         }
 
-        await RenderFrameToInteropAsync(surfaces, frame, _options);
+        await EnqueueFrameToInteropAsync(surfaces, frame, _options, Volatile.Read(ref _frameGeneration));
     }
 
     private async Task StartAudioAsync(int generation, double startSeconds)
@@ -777,6 +781,50 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
         }
     }
 
+    private Task EnqueueFrameToInteropAsync(
+        ViewportSurfaces surfaces,
+        AsciiFrame frame,
+        AsciiRenderOptions renderOptions,
+        int generation)
+    {
+        if (_disposed)
+        {
+            return Task.CompletedTask;
+        }
+
+        double timestampMs = frame.Timestamp.TotalMilliseconds;
+        int targetFps = renderOptions.TargetFps;
+
+        if (renderOptions.TrueColor)
+        {
+            return _browserInterop.EnqueueColorFrameAsync(
+                surfaces,
+                frame.Text,
+                frame.RgbBytes ?? Array.Empty<byte>(),
+                frame.Columns,
+                frame.Rows,
+                renderOptions.BackgroundMode,
+                renderOptions.BacklightStrength,
+                timestampMs,
+                targetFps,
+                generation);
+        }
+
+        string rampChars = _asciiConverter.GetCharacterRamp(renderOptions.CharacterSet);
+        return _browserInterop.EnqueueMonoFrameAsync(
+            surfaces,
+            frame.Text,
+            frame.Columns,
+            frame.Rows,
+            renderOptions.Theme,
+            rampChars,
+            renderOptions.BackgroundMode,
+            renderOptions.BacklightStrength,
+            timestampMs,
+            targetFps,
+            generation);
+    }
+
     private Task RenderFrameToInteropAsync(ViewportSurfaces surfaces, AsciiFrame frame, AsciiRenderOptions renderOptions)
     {
         if (_disposed)
@@ -808,11 +856,11 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
             renderOptions.BacklightStrength);
     }
 
-    private Task HandleTelemetryChangedAsync(StreamTelemetry telemetry)
+    private async Task HandleTelemetryChangedAsync(StreamTelemetry telemetry)
     {
         if (_disposed)
         {
-            return Task.CompletedTask;
+            return;
         }
 
         PlaybackStatus previousStatus = _telemetry.Status;
@@ -827,7 +875,7 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
             _hasFrame = true;
         }
 
-        bool wasActive = previousStatus is PlaybackStatus.Streaming or PlaybackStatus.Paused or PlaybackStatus.Resolving;
+        bool wasActive = previousStatus is PlaybackStatus.Streaming or PlaybackStatus.Buffering or PlaybackStatus.Paused or PlaybackStatus.Resolving;
         if (telemetry.Status == PlaybackStatus.Streaming)
         {
             if (previousStatus != PlaybackStatus.Streaming || ConsumePendingAudioArm())
@@ -844,14 +892,24 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
                 _ = _browserInterop.StopAudioAsync();
             }
         }
-        else if (telemetry.Status == PlaybackStatus.Paused && previousStatus == PlaybackStatus.Streaming)
+        else if (telemetry.Status == PlaybackStatus.Paused && previousStatus is PlaybackStatus.Streaming or PlaybackStatus.Buffering)
         {
             DisarmAudioGeneration();
             _ = _browserInterop.PauseAudioAsync();
         }
 
         SyncChildrenAndNotify();
-        return Task.CompletedTask;
+
+        if (!_disposed &&
+            telemetry.Status == PlaybackStatus.Streaming &&
+            telemetry.CurrentVideo?.HasAudio == true)
+        {
+            AudioClockSnapshot? clock = await _browserInterop.GetAudioClockAsync();
+            if (!_disposed && clock is not null)
+            {
+                _session.ReportAudioClock(clock.CurrentTimeSeconds, clock.IsPlaying);
+            }
+        }
     }
 
     private void HandleSourceUrlChanged(string sourceUrl)
@@ -1200,11 +1258,21 @@ public sealed class StudioViewModel : ViewModelBase, IAsyncDisposable
         return result;
     }
 
-    private Task ClearViewportAsync()
+    private Task AdvanceAndFlushFrameBufferAsync()
     {
-        return _surfaces is { } surfaces
-            ? _browserInterop.ClearViewportAsync(surfaces)
-            : Task.CompletedTask;
+        Interlocked.Increment(ref _frameGeneration);
+        return _disposed
+            ? Task.CompletedTask
+            : _browserInterop.FlushFrameBufferAsync();
+    }
+
+    private async Task ClearViewportAsync()
+    {
+        await AdvanceAndFlushFrameBufferAsync();
+        if (_surfaces is { } surfaces)
+        {
+            await _browserInterop.ClearViewportAsync(surfaces);
+        }
     }
 
     /// <inheritdoc />
