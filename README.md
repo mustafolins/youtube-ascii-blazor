@@ -22,7 +22,7 @@ A real-time **.NET Aspire** + **Blazor Server** studio that streams YouTube vide
 
 - **[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)**
 - **[Aspire CLI](https://aspire.dev/)** (`dotnet tool install -g Aspire.Cli` or `curl -sSL https://aspire.dev/install.sh | bash`)
-- **[Docker](https://www.docker.com/) or [Podman](https://podman.io/)** — Aspire builds and runs the containerized `mediaworker` sidecar with `ffmpeg` and `yt-dlp` pre-installed, so **no local `ffmpeg` or `yt-dlp` install is required**.
+- **[Docker](https://www.docker.com/) or [Podman](https://podman.io/)** — Aspire builds and runs the containerized `mediaworker` sidecar (with `ffmpeg` and `yt-dlp` pre-installed) and the Redis `framecache` container, so **no local `ffmpeg`, `yt-dlp`, or Redis install is required**.
 - **[Node.js](https://nodejs.org/)** *(optional, for JavaScript unit tests)* — required to run the Jest test suite via `npm test`.
 
 Verify tools are available:
@@ -34,7 +34,7 @@ aspire --version
 
 ## Quick Start (Aspire)
 
-This application is strictly Aspire-orchestrated (`webfrontend` delegates media transcoding to the containerized `mediaworker` sidecar and YouTube search to the `searchapi` sidecar). Launch the full Aspire AppHost + Dashboard + services:
+This application is strictly Aspire-orchestrated (`webfrontend` delegates media transcoding to the containerized `mediaworker` sidecar, YouTube search to the `searchapi` sidecar, and VOD read-ahead frame buffering to the Redis `framecache` container). Launch the full Aspire AppHost + Dashboard + services:
 
 ```bash
 aspire run
@@ -49,14 +49,36 @@ aspire describe
 aspire stop
 ```
 
-Open the Aspire Dashboard URL printed in the terminal to view live logs, `/health` status (including `mediaworker` FFmpeg and `searchapi` availability), and real-time OpenTelemetry ASCII metrics (`ascii.frames.rendered`, `ascii.frames.dropped`, `ascii.frame.conversion_ms`), and click the `webfrontend` endpoint to open the ASCII Studio.
+Open the Aspire Dashboard URL printed in the terminal to view live logs, `/health` status (including `framecache` Redis, `mediaworker` FFmpeg, and `searchapi` availability), and real-time OpenTelemetry ASCII metrics (`ascii.frames.rendered`, `ascii.frames.dropped`, `ascii.frame.conversion_ms`), and click the `webfrontend` endpoint to open the ASCII Studio.
+
+### Frame Buffer Configuration
+
+Read-ahead buffering can be tuned in `src/YoutubeAsciiBlazor/appsettings.json` (or via environment variables such as `FrameBuffer__TargetBufferSeconds=30`):
+
+```json
+"FrameBuffer": {
+  "TargetBufferSeconds": 15,
+  "PreRollSeconds": 0.75,
+  "ResumeBufferSeconds": 0.5
+}
+```
+
+- `TargetBufferSeconds` — VOD read-ahead depth in Redis (`2–30` seconds; default `15`).
+- `PreRollSeconds` — initial cushion before playback starts (`0–5` seconds; default `0.75`).
+- `ResumeBufferSeconds` — replenishment threshold after a buffer underrun (`0–5` seconds; default `0.5`).
 
 ### Running Tests
 
-Run the .NET xUnit test suite:
+Run the .NET xUnit, bUnit (Razor component), and host integration test suite:
 
 ```bash
 dotnet test
+```
+
+Collect .NET code coverage (`coverlet.collector`):
+
+```bash
+dotnet test --collect:"XPlat Code Coverage"
 ```
 
 Run the JavaScript Jest unit test suite from the repository root:
@@ -81,6 +103,7 @@ Shortcuts work whenever focus is outside text inputs/selects:
 | `Space` | Play / Pause stream (video + audio) |
 | `M` | Mute / Unmute audio |
 | `F` | Toggle fullscreen viewport |
+| `Esc` | Exit fullscreen viewport (automatically syncs the Fullscreen button state) |
 | `C` | Copy current ASCII frame to clipboard |
 
 ## Architecture Overview
@@ -120,8 +143,12 @@ asciiJitterBuffer + asciiRenderer (rAF timestamped pacing, generation flush, <pr
 - `src/YoutubeAsciiBlazor/Components/Pages/` — thin `Home.razor` + `Home.razor.cs` view binding to `StudioViewModel`
 - `src/YoutubeAsciiBlazor/Components/Studio/` — thin `.razor` + `.razor.cs` views (`UrlSourceBar`, `AsciiViewport`, `StreamHud`, `ControlDeck`) bound to their respective child ViewModels
 - `src/YoutubeAsciiBlazor/wwwroot/js/` — modular browser rendering, jitter buffering, audio, and shortcut scripts (`asciiCore.js`, `asciiGlyphAtlas.js`, `asciiWebGLRenderer.js`, `asciiCanvas2DRenderer.js`, `asciiMonoRenderer.js`, `asciiBrowserUtils.js`, `asciiJitterBuffer.js`, `asciiAudio.js`, `asciiRenderer.js`)
-- `tests/YoutubeAsciiBlazor.Tests/` — xUnit unit tests (`RedisFrameBufferStoreTests`, `StudioViewModelsTests`, `AudioStreamRegistryTests`, `VideoSourceResolverTests`, `AsciiConverterTests`, `YouTubeSampleCatalogTests`, `SourceInputClassifierTests`, `RemoteMediaWorkerClientTests`, `RemoteYouTubeSearchClientTests`, `MediaWorkerTests`, `SearchApiTests`, `WebFrontendHostTests`)
-- `tests/js/` — Jest unit tests covering all browser JavaScript modules under `src/YoutubeAsciiBlazor/wwwroot/js/` (including `asciiJitterBuffer.test.js`)
+- `tests/YoutubeAsciiBlazor.Tests/` — xUnit, bUnit, and `WebApplicationFactory` test suites:
+  - `Components/` — bUnit Razor component tests (`HomeAndLayoutTests`, `AsciiViewportTests`, `ControlDeckTests`, `StreamHudTests`, `UrlSourceBarTests`)
+  - `MediaWorker/` — `MediaWorker` unit and host tests (`ExecutableProbeTests`, `FfmpegMediaServiceTests`, `YtDlpResolverServiceTests`, `MediaControllerAndHostTests`)
+  - `Services/` — `webfrontend` service tests (`AsciiPlaybackSessionTests`, `RedisFrameBufferStoreTests`, `StudioBrowserInteropTests`, `YouTubeVideoSourceResolverYtDlpTests`)
+  - Root suites — `StudioViewModelsTests`, `WebFrontendHostTests`, `SearchApiHostTests`, `SearchApiTests`, `MediaWorkerTests`, `RemoteMediaWorkerClientTests`, `RemoteYouTubeSearchClientTests`, `AsciiConverterTests`, `AudioStreamRegistryTests`, `VideoSourceResolverTests`, `SourceInputClassifierTests`, `YouTubeSampleCatalogTests`
+- `tests/js/` — Jest (`jest-environment-jsdom`) unit tests covering all 9 browser JavaScript modules under `src/YoutubeAsciiBlazor/wwwroot/js/` (including `asciiJitterBuffer.test.js` and `asciiBrowserUtils.test.js`)
 
 ## License
 
